@@ -3,7 +3,7 @@
 Ether source plugin that searches Easynews and returns direct video streams for movies and TV episodes.
 
 - **Plugin ID:** `community.easynews`
-- **Current version:** `1.0.6`
+- **Current version:** `1.0.7`
 - **Ether:** hosted plugin using Easynews 3.0 search
 
 ## Install

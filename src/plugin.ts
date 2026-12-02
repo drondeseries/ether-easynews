@@ -1120,7 +1120,9 @@ function matchesTitle(title: string, query: string, strict: boolean): boolean {
   if (!query) return true;
   const sQuery = sanitizeTitle(query);
   const sTitle = sanitizeTitle(title);
-  const sePat = /s\d+\s*e\d+|season\s*\d+|ep(?:isode)?\s*\d+|s\d+/i;
+  // Match complete episode markers before the season-only fallback, so S01E01
+  // is never treated as a bare S01 marker when extracting the series title.
+  const sePat = /\bs\d+\s*e\s*\d+\b|\b\d{1,2}\s*x\s*\d{1,3}\b|\bseason\s*\d+|\bep(?:isode)?\s*\d+|\bs\d+\b/i;
   const mainQuery = sQuery.split(sePat)[0].trim();
 
   if (strict) {
