@@ -1,0 +1,77 @@
+{
+  "description": "Search Easynews and stream video releases for movies and TV episodes.",
+  "ether": {
+    "author": {
+      "name": "drondeseries"
+    },
+    "capabilities": [
+      "stream_source",
+      "ui"
+    ],
+    "contributes": {
+      "pages": [
+        {
+          "key": "overview",
+          "label": "$t:page_label",
+          "route": "/ether/view/overview"
+        }
+      ],
+      "source": {
+        "abilities": [
+          "search"
+        ],
+        "class": "direct"
+      }
+    },
+    "icon": "assets/icon.svg",
+    "kind": "source",
+    "license": "MIT",
+    "permissions": {
+      "network": [
+        "members.easynews.com",
+        "*.easynews.com",
+        "v3-cinemeta.strem.io"
+      ],
+      "secrets": [
+        "password"
+      ]
+    },
+    "protocol": 1,
+    "runtime": {
+      "entry": "src/plugin.ts",
+      "kind": "hosted"
+    },
+    "settings": {
+      "$ref": "settings.schema.json"
+    },
+    "stremio": true,
+    "strings": {
+      "en": "i18n/en.json"
+    },
+    "summary": "$t:summary"
+  },
+  "id": "community.easynews",
+  "idPrefixes": [
+    "tt",
+    "tmdb"
+  ],
+  "name": "Easynews",
+  "resources": [
+    {
+      "idPrefixes": [
+        "tt",
+        "tmdb"
+      ],
+      "name": "stream",
+      "types": [
+        "movie",
+        "series"
+      ]
+    }
+  ],
+  "types": [
+    "movie",
+    "series"
+  ],
+  "version": "1.0.6"
+}

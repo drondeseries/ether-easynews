@@ -1,0 +1,165 @@
+{
+  "fields": [
+    {
+      "hint": "$t:username_hint",
+      "key": "username",
+      "kind": "text",
+      "label": "$t:username_label",
+      "required": true
+    },
+    {
+      "hint": "$t:password_hint",
+      "key": "password",
+      "kind": "secret",
+      "label": "$t:password_label",
+      "required": true
+    },
+    {
+      "default": false,
+      "hint": "$t:advanced_search_hint",
+      "key": "advancedSearch",
+      "kind": "bool",
+      "label": "$t:advanced_search_label"
+    },
+    {
+      "default": "size",
+      "hint": "$t:sort_order_hint",
+      "key": "sortOrder",
+      "kind": "select",
+      "label": "$t:sort_order_label",
+      "options": [
+        {
+          "label": "$t:sort_size",
+          "value": "size"
+        },
+        {
+          "label": "$t:sort_relevance",
+          "value": "relevance"
+        },
+        {
+          "label": "$t:sort_newest",
+          "value": "newest"
+        }
+      ]
+    },
+    {
+      "default": 100,
+      "hint": "$t:min_size_hint",
+      "key": "minSizeMb",
+      "kind": "number",
+      "label": "$t:min_size_label"
+    },
+    {
+      "default": 360,
+      "hint": "$t:min_duration_hint",
+      "key": "minDurationSec",
+      "kind": "number",
+      "label": "$t:min_duration_label"
+    },
+    {
+      "default": true,
+      "hint": "$t:discard_low_quality_hint",
+      "key": "discardLowQuality",
+      "kind": "bool",
+      "label": "$t:discard_low_quality_label"
+    },
+    {
+      "default": true,
+      "hint": "$t:allow_passworded_hint",
+      "key": "allowPassworded",
+      "kind": "bool",
+      "label": "$t:allow_passworded_label"
+    },
+    {
+      "default": true,
+      "hint": "$t:dedup_keep_newest_hint",
+      "key": "dedupKeepNewest",
+      "kind": "bool",
+      "label": "$t:dedup_keep_newest_label"
+    },
+    {
+      "default": true,
+      "hint": "$t:ignore_season_packs_hint",
+      "key": "ignoreSeasonPacks",
+      "kind": "bool",
+      "label": "$t:ignore_season_packs_label"
+    },
+    {
+      "default": true,
+      "hint": "$t:strict_match_hint",
+      "key": "strictMatch",
+      "kind": "bool",
+      "label": "$t:strict_match_label"
+    },
+    {
+      "default": true,
+      "hint": "$t:strip_stopwords_hint",
+      "key": "stripStopwords",
+      "kind": "bool",
+      "label": "$t:strip_stopwords_label"
+    },
+    {
+      "default": false,
+      "hint": "$t:transliterate_no_hint",
+      "key": "transliterateNorwegian",
+      "kind": "bool",
+      "label": "$t:transliterate_no_label"
+    },
+    {
+      "default": true,
+      "hint": "$t:fallback_search_hint",
+      "key": "fallbackSearch",
+      "kind": "bool",
+      "label": "$t:fallback_search_label"
+    },
+    {
+      "default": "",
+      "hint": "$t:custom_titles_hint",
+      "key": "customTitles",
+      "kind": "text",
+      "label": "$t:custom_titles_label"
+    },
+    {
+      "default": "",
+      "hint": "$t:extra_terms_hint",
+      "key": "extraTerms",
+      "kind": "text",
+      "label": "$t:extra_terms_label"
+    },
+    {
+      "default": "",
+      "hint": "$t:require_subs_hint",
+      "key": "requireSubs",
+      "kind": "text",
+      "label": "$t:require_subs_label"
+    },
+    {
+      "default": "",
+      "hint": "$t:query_replace_hint",
+      "key": "queryReplace",
+      "kind": "text",
+      "label": "$t:query_replace_label"
+    },
+    {
+      "default": "",
+      "hint": "$t:exclude_regex_hint",
+      "key": "excludeRegex",
+      "kind": "text",
+      "label": "$t:exclude_regex_label"
+    },
+    {
+      "default": 1,
+      "hint": "$t:max_pages_hint",
+      "key": "maxPages",
+      "kind": "number",
+      "label": "$t:max_pages_label"
+    },
+    {
+      "default": 25,
+      "hint": "$t:max_results_hint",
+      "key": "maxResults",
+      "kind": "number",
+      "label": "$t:max_results_label"
+    }
+  ]
+}
