@@ -110,7 +110,9 @@ function yearContextFromTitle(title: string, year?: number): YearContext {
   const hits = yearHits(title);
   const nums = hits.map((h) => h.year);
   const last = hits[hits.length - 1];
-  if (year && last && last.year === year && title.slice(0, last.index).replace(/[\s\W_]+/g, "") !== "") {
+  // Only ASCII spaces and punctuation are stripped, so letters in any script
+  // count as the rest of the title ("Сталкер 1979").
+  if (year && last && last.year === year && title.slice(0, last.index).replace(/[\x00-\x2F\x3A-\x40\x5B-\x60\x7B-\x7F]+/g, "") !== "") {
     nums.pop();
   }
   return { year, titleNumbers: nums };
