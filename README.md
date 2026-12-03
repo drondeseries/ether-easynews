@@ -19,6 +19,10 @@ ether plugin check .
 ether plugin pack -o community.easynews-1.0.8.etherpkg .
 ```
 
+## Releases
+
+GitHub Actions checks and packs the plugin on every pull request and every push to `main`. To release, bump `version` in `manifest.json` (and the version above) and merge that to `main`. The workflow then tags `v<version>` and publishes a GitHub release with `community.easynews-<version>.etherpkg` attached and notes generated from the merged pull requests. Pushes to `main` that keep an already released version publish nothing.
+
 See the [Ether plugin author guide](https://github.com/braedonsaunders/ether/blob/main/sdk/AGENTS.md) and [community catalogue submission instructions](https://github.com/braedonsaunders/ether-plugins#submit-a-plugin).
 
 ## License
