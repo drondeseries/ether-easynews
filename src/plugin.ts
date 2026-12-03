@@ -103,8 +103,17 @@ function yearHits(text: string): YearHit[] {
 type YearContext = { year?: number; titleNumbers: number[] };
 
 // yearContextFromTitle is for requests that carry the title and year apart.
+// Ether's manual search puts the year in the title too ("Blade Runner 1982"
+// with year 1982): a trailing number equal to the year is then the year, unless
+// it is the whole title ("1984").
 function yearContextFromTitle(title: string, year?: number): YearContext {
-  return { year, titleNumbers: yearHits(title).map((h) => h.year) };
+  const hits = yearHits(title);
+  const nums = hits.map((h) => h.year);
+  const last = hits[hits.length - 1];
+  if (year && last && last.year === year && title.slice(0, last.index).replace(/[\s\W_]+/g, "") !== "") {
+    nums.pop();
+  }
+  return { year, titleNumbers: nums };
 }
 
 // yearContextFromPhrase reads free text such as "Wonder Woman 1984 2020".
