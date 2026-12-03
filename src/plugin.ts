@@ -926,19 +926,28 @@ function fetchEasynewsQueries(
 
   if (toFetch.length === 1) {
     const item = toFetch[0];
-    const resp = ether.http.fetch({ method: "GET", url: item.url, headers, timeoutMs });
-    if (resp.status === 401 || resp.status === 403) {
-      throw { status: 502, code: "auth", message: "Easynews rejected the configured username or password." };
+    // When other queries of this call came from the cache, a failure here
+    // must not throw away their results.
+    const haveCached = out.length > 0;
+    let resp: { status: number; body?: string } | null = null;
+    try {
+      resp = ether.http.fetch({ method: "GET", url: item.url, headers, timeoutMs });
+    } catch (e) {
+      if (!haveCached) throw e;
     }
-    if (resp.status === 429) {
-      throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
+    if (resp) {
+      if (resp.status === 401 || resp.status === 403) {
+        if (!haveCached) throw { status: 502, code: "auth", message: "Easynews rejected the configured username or password." };
+      } else if (resp.status === 429) {
+        if (!haveCached) throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
+      } else if (resp.status < 200 || resp.status >= 300) {
+        if (!haveCached) throw { status: 502, code: "upstream_unavailable", message: `Easynews returned HTTP ${resp.status}.` };
+      } else {
+        const parsed = parseEasynewsJson(resp.body || "");
+        writeCachedSearch(item.key, parsed);
+        out.push({ query: item.query, payload: parsed });
+      }
     }
-    if (resp.status < 200 || resp.status >= 300) {
-      throw { status: 502, code: "upstream_unavailable", message: `Easynews returned HTTP ${resp.status}.` };
-    }
-    const parsed = parseEasynewsJson(resp.body || "");
-    writeCachedSearch(item.key, parsed);
-    out.push({ query: item.query, payload: parsed });
   } else if (toFetch.length > 1) {
     const reqs = toFetch.map((item) => ({ method: "GET", url: item.url, headers, timeoutMs }));
     const batch = ether.http.fetchMany(reqs, { concurrency: Math.min(4, reqs.length) });
