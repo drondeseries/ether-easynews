@@ -915,9 +915,13 @@ function fetchEasynewsQueries(
     const batch = ether.http.fetchMany(reqs, { concurrency: Math.min(4, reqs.length) });
     let authErr = false;
     let rateLimited = false;
+    let failed = false;
     for (let i = 0; i < batch.length; i++) {
       const resp = fanoutResponse(batch[i]);
-      if (!resp) continue;
+      if (!resp) {
+        failed = true;
+        continue;
+      }
       if (resp.status === 401 || resp.status === 403) {
         authErr = true;
         continue;
@@ -934,11 +938,16 @@ function fetchEasynewsQueries(
         } catch {
           // Ignore single malformed fan-out entry.
         }
+      } else if (resp.status < 200 || resp.status >= 300) {
+        failed = true;
       }
     }
     if (out.length === 0) {
       if (authErr) throw { status: 502, code: "auth", message: "Easynews rejected the configured username or password." };
       if (rateLimited) throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
+      // Match the single-request path: when every request failed, report the
+      // outage instead of an empty result.
+      if (failed) throw { status: 502, code: "upstream_unavailable", message: "Easynews search failed." };
     }
   }
 
