@@ -83,6 +83,90 @@ const MAX_EXTRA_PAGE_FETCHES = 4;
 
 const TRASH_REJECTION_RE = /\b(?:cam|camrip|hdcam|hd-cam|telesync|telecine|tc|ts|hdts|hd-ts|scr|screener|dvdscr|dvdscreener|bdscr|3d|sbs|ou|h-sbs|h-ou|half-sbs|half-ou|hsbs|hou|halfsbs|halfou|hc|korsub|korean(?:[._\s])*sub)\b/i;
 const YEAR_RE = /\b(19[2-9]\d|20[0-2]\d)\b/;
+
+type YearHit = { year: number; index: number };
+
+function yearHits(text: string): YearHit[] {
+  const hits: YearHit[] = [];
+  if (!text) return hits;
+  const re = new RegExp(YEAR_RE.source, "g");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) hits.push({ year: Number(m[1]), index: m.index });
+  return hits;
+}
+
+// YearContext says which year-like numbers belong to the title itself
+// ("2001: A Space Odyssey", "Wonder Woman 1984", the show "1923") and which
+// release year the request asked for. A release name's year is then the first
+// year-like number that is not one of the title's own, as before for every
+// other title ("Blade.Runner.1982.2007.Final.Cut" is 1982).
+type YearContext = { year?: number; titleNumbers: number[] };
+
+// yearContextFromTitle is for requests that carry the title and year apart.
+// Ether's manual search puts the year in the title too ("Blade Runner 1982"
+// with year 1982): a trailing number equal to the year is then the year, unless
+// it is the whole title ("1984").
+function yearContextFromTitle(title: string, year?: number): YearContext {
+  const hits = yearHits(title);
+  const nums = hits.map((h) => h.year);
+  const last = hits[hits.length - 1];
+  // Only ASCII spaces and punctuation are stripped, so letters in any script
+  // count as the rest of the title ("Сталкер 1979").
+  if (year && last && last.year === year && title.slice(0, last.index).replace(/[\x00-\x2F\x3A-\x40\x5B-\x60\x7B-\x7F]+/g, "") !== "") {
+    nums.pop();
+  }
+  return { year, titleNumbers: nums };
+}
+
+// yearContextFromPhrase reads free text such as "Wonder Woman 1984 2020".
+// With a known year, a trailing number equal to it is that year and the other
+// numbers belong to the title. Without one, a single number is the year (as
+// before) and with several the last one is.
+function yearContextFromPhrase(phrase: string, knownYear?: number): YearContext {
+  const nums = yearHits(phrase).map((h) => h.year);
+  if (knownYear) {
+    if (nums.length && nums[nums.length - 1] === knownYear) nums.pop();
+    return { year: knownYear, titleNumbers: nums };
+  }
+  if (nums.length === 0) return { titleNumbers: [] };
+  if (nums.length === 1) return { year: nums[0], titleNumbers: [] };
+  return { year: nums[nums.length - 1], titleNumbers: nums.slice(0, -1) };
+}
+
+// releaseYear returns the first year-like number in text that is not one of
+// ctx's title numbers (each title number is skipped once). Without ctx it is
+// simply the first one.
+function releaseYear(text: string, ctx?: YearContext): YearHit | null {
+  const skip = ctx ? ctx.titleNumbers.slice() : [];
+  for (const h of yearHits(text)) {
+    const i = skip.indexOf(h.year);
+    if (i >= 0) {
+      skip.splice(i, 1);
+      continue;
+    }
+    return h;
+  }
+  return null;
+}
+
+// withoutReleaseYears removes every year-like number from text except the
+// title's own numbers.
+function withoutReleaseYears(text: string, ctx?: YearContext): string {
+  const skip = ctx ? ctx.titleNumbers.slice() : [];
+  let out = "";
+  let from = 0;
+  for (const h of yearHits(text)) {
+    const i = skip.indexOf(h.year);
+    if (i >= 0) {
+      skip.splice(i, 1);
+      continue;
+    }
+    out += text.slice(from, h.index) + " ";
+    from = h.index + 4;
+  }
+  return (out + text.slice(from)).replace(/\s+/g, " ").trim();
+}
+
 const QUALITY_RE = /(2160|1440|1080|720|480|360)\s*(p|i)?/i;
 const SEASON_EP_RE = /(?:s(\d{1,2})[\s._-]*e(\d{1,3})|(?<!\d)(\d{1,2})x(\d{1,3})(?!\d)|\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})\b|\bep(?:isode)?[\s._-]*(\d{1,3})\b)/i;
 const RANGE_EP_RE = /\bs(\d{1,2})[\s._-]*e(\d{1,3})[\s._-]*(?:-|to|e)[\s._-]*e?(\d{1,3})\b/i;
@@ -475,6 +559,29 @@ function spellingVariants(title: string): string[] {
   return out;
 }
 
+const NUMBER_WORDS = [
+  "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve",
+  "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen",
+];
+const TENS_WORDS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+function twoDigitWords(n: number): string {
+  if (n < 20) return NUMBER_WORDS[n];
+  const t = TENS_WORDS[Math.floor(n / 10)];
+  return n % 10 ? `${t} ${NUMBER_WORDS[n % 10]}` : t;
+}
+
+// spelledYearTitle spells a title that is only a four-digit number the way
+// release names usually write it: "1984" -> "Nineteen Eighty Four"
+// (Nineteen.Eighty-Four.1984...). Numbers like 1905 ("oh five") are skipped.
+function spelledYearTitle(title: string): string {
+  const m = /^\s*(1\d|20)(\d\d)\s*$/.exec(title || "");
+  if (!m) return "";
+  const lo = Number(m[2]);
+  if (lo < 10) return "";
+  return `${twoDigitWords(Number(m[1]))} ${twoDigitWords(lo)}`;
+}
+
 function stripStopwordsFromQuery(qStr: string): string {
   const words = qStr.split(/\s+/).filter(Boolean);
   const kept = words.filter((w) => !STOPWORDS.has(w.toLowerCase()));
@@ -856,6 +963,22 @@ function writeCachedSearch(key: string, payload: SearchPayload): void {
   }
 }
 
+// http.fetchMany returns each entry flat ({status, headers, body}) or as
+// {error}; older drafts nested the answer under `response`. Accept both.
+type FetchManyEntry = {
+  error?: unknown;
+  status?: number;
+  body?: string;
+  response?: { status: number; body?: string };
+};
+
+function fanoutResponse(entry: FetchManyEntry | undefined): { status: number; body?: string } | null {
+  if (!entry || entry.error) return null;
+  if (entry.response && typeof entry.response.status === "number") return entry.response;
+  if (typeof entry.status === "number") return { status: entry.status, body: entry.body };
+  return null;
+}
+
 function fetchEasynewsQueries(
   queries: string[],
   settings: EasynewsSettings,
@@ -881,28 +1004,40 @@ function fetchEasynewsQueries(
 
   if (toFetch.length === 1) {
     const item = toFetch[0];
-    const resp = ether.http.fetch({ method: "GET", url: item.url, headers, timeoutMs });
-    if (resp.status === 401 || resp.status === 403) {
-      throw { status: 502, code: "auth", message: "Easynews rejected the configured username or password." };
+    // When other queries of this call came from the cache, a failure here
+    // must not throw away their results.
+    const haveCached = out.length > 0;
+    let resp: { status: number; body?: string } | null = null;
+    try {
+      resp = ether.http.fetch({ method: "GET", url: item.url, headers, timeoutMs });
+    } catch (e) {
+      if (!haveCached) throw e;
     }
-    if (resp.status === 429) {
-      throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
+    if (resp) {
+      if (resp.status === 401 || resp.status === 403) {
+        if (!haveCached) throw { status: 502, code: "auth", message: "Easynews rejected the configured username or password." };
+      } else if (resp.status === 429) {
+        if (!haveCached) throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
+      } else if (resp.status < 200 || resp.status >= 300) {
+        if (!haveCached) throw { status: 502, code: "upstream_unavailable", message: `Easynews returned HTTP ${resp.status}.` };
+      } else {
+        const parsed = parseEasynewsJson(resp.body || "");
+        writeCachedSearch(item.key, parsed);
+        out.push({ query: item.query, payload: parsed });
+      }
     }
-    if (resp.status < 200 || resp.status >= 300) {
-      throw { status: 502, code: "upstream_unavailable", message: `Easynews returned HTTP ${resp.status}.` };
-    }
-    const parsed = parseEasynewsJson(resp.body || "");
-    writeCachedSearch(item.key, parsed);
-    out.push({ query: item.query, payload: parsed });
   } else if (toFetch.length > 1) {
     const reqs = toFetch.map((item) => ({ method: "GET", url: item.url, headers, timeoutMs }));
     const batch = ether.http.fetchMany(reqs, { concurrency: Math.min(4, reqs.length) });
     let authErr = false;
     let rateLimited = false;
+    let failed = false;
     for (let i = 0; i < batch.length; i++) {
-      const entry = batch[i];
-      if (entry.error || !entry.response) continue;
-      const resp = entry.response;
+      const resp = fanoutResponse(batch[i]);
+      if (!resp) {
+        failed = true;
+        continue;
+      }
       if (resp.status === 401 || resp.status === 403) {
         authErr = true;
         continue;
@@ -919,11 +1054,16 @@ function fetchEasynewsQueries(
         } catch {
           // Ignore single malformed fan-out entry.
         }
+      } else if (resp.status < 200 || resp.status >= 300) {
+        failed = true;
       }
     }
     if (out.length === 0) {
       if (authErr) throw { status: 502, code: "auth", message: "Easynews rejected the configured username or password." };
       if (rateLimited) throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
+      // Match the single-request path: when every request failed, report the
+      // outage instead of an empty result.
+      if (failed) throw { status: 502, code: "upstream_unavailable", message: "Easynews search failed." };
     }
   }
 
@@ -949,7 +1089,7 @@ function fetchEasynewsQueries(
         { concurrency: Math.min(4, extraReqs.length) },
       );
       for (let i = 0; i < batch.length; i++) {
-        const resp = batch[i]?.response;
+        const resp = fanoutResponse(batch[i]);
         if (resp && resp.status >= 200 && resp.status < 300 && resp.body) {
           try {
             const parsed = parseEasynewsJson(resp.body);
@@ -970,7 +1110,7 @@ function fetchEasynewsQueries(
 
 function tokenize(text: string): string[] {
   if (!text) return [];
-  const norm = text.toLowerCase().replace(/['’`]/g, "").replace(/[^\w]+/g, " ");
+  const norm = stripAccents(text).toLowerCase().replace(/['’`]/g, "").replace(/[^\w]+/g, " ");
   return norm.split(/\s+/).filter((t) => t.length > 1 && !STOPWORDS.has(t));
 }
 
@@ -1040,7 +1180,7 @@ type ReleaseMarkers = {
   quality?: string;
 };
 
-function extractReleaseMarkers(text: string, qualityHint = ""): ReleaseMarkers {
+function extractReleaseMarkers(text: string, qualityHint = "", ctx?: YearContext): ReleaseMarkers {
   const info: ReleaseMarkers = {};
   if (!text) return info;
 
@@ -1070,8 +1210,8 @@ function extractReleaseMarkers(text: string, qualityHint = ""): ReleaseMarkers {
     }
   }
 
-  const ym = YEAR_RE.exec(text);
-  if (ym) info.year = Number(ym[1]);
+  const ym = releaseYear(text, ctx);
+  if (ym) info.year = ym.year;
   const qVal = qualityHint || extractQuality(text);
   if (qVal) info.quality = qVal;
   return info;
@@ -1080,18 +1220,19 @@ function extractReleaseMarkers(text: string, qualityHint = ""): ReleaseMarkers {
 function sanitizeTitle(title: string): string {
   if (!title) return "";
   let res = mapChars(title, { "ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue" });
+  res = stripAccents(res);
   res = res.replace(/&/g, "and");
-  res = res.replace(/[.\-_:\s]+/g, " ");
+  res = res.replace(/[.\-_:\s\u00B7\u2022\u2010-\u2015\u2219\u22C5\u30FB]+/g, " ");
   res = res.replace(/[\[\](){}]/g, " ");
   res = res.replace(/[^\w\s\u00C0-\u00FF]/g, "");
   return res.toLowerCase().trim();
 }
 
-function parseTorrentTitle(title: string): { title: string; year?: number } {
+function parseTorrentTitle(title: string, ctx?: YearContext): { title: string; year?: number } {
   const dotIdx = title.lastIndexOf(".");
   const name = dotIdx > 0 ? title.slice(0, dotIdx) : title;
-  const ym = YEAR_RE.exec(name);
-  const year = ym ? Number(ym[1]) : undefined;
+  const ym = releaseYear(name, ctx);
+  const year = ym ? ym.year : undefined;
   const rm = /\b(2160p|1440p|1080p|720p|480p|360p|4k|uhd|fhd|hd)\b/i.exec(name);
   const sem = SEASON_EP_RE.exec(name) || /\bS(\d{1,2})\b/i.exec(name);
 
@@ -1116,8 +1257,9 @@ function parseTorrentTitle(title: string): { title: string; year?: number } {
   return { title: clean, year };
 }
 
-function matchesTitle(title: string, query: string, strict: boolean): boolean {
+function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: YearContext): boolean {
   if (!query) return true;
+  const ctx = yearCtx || yearContextFromPhrase(query);
   const sQuery = sanitizeTitle(query);
   const sTitle = sanitizeTitle(title);
   // Match complete episode markers before the season-only fallback, so S01E01
@@ -1132,7 +1274,7 @@ function matchesTitle(title: string, query: string, strict: boolean): boolean {
       if (!seMatch) return false;
       const titleBeforeSe = sTitle.slice(0, seMatch.index).trim();
       if (titleBeforeSe === mainQuery) return true;
-      const titleNoYear = titleBeforeSe.replace(/\b(19[2-9]\d|20[0-2]\d)\b/g, "").replace(/\s+/g, " ").trim();
+      const titleNoYear = withoutReleaseYears(titleBeforeSe, ctx);
       if (titleNoYear === mainQuery) return true;
       const titleWords = titleNoYear.split(/\s+/).filter(Boolean);
       const queryWords = mainQuery.split(/\s+/).filter(Boolean);
@@ -1144,13 +1286,14 @@ function matchesTitle(title: string, query: string, strict: boolean): boolean {
       return queryWords.every((w, i) => titleWords[i] === w);
     }
 
-    const parsed = parseTorrentTitle(title);
+    const parsed = parseTorrentTitle(title, ctx);
     if (!parsed.title) return false;
     const sParsed = sanitizeTitle(parsed.title);
-    const qNoYear = sQuery.replace(/\b(19[2-9]\d|20[0-2]\d)\b/g, "").replace(/\s+/g, " ").trim();
-    const pNoYear = sParsed.replace(/\b(19[2-9]\d|20[0-2]\d)\b/g, "").replace(/\s+/g, " ").trim();
-    const qym = YEAR_RE.exec(sQuery);
-    if (qym && parsed.year && String(parsed.year) !== qym[1]) return false;
+    // Remove only release years: a year-like number can be the title itself
+    // ("2012", "1984") or part of it ("Wonder Woman 1984").
+    if (ctx.year && parsed.year && parsed.year !== ctx.year) return false;
+    const qNoYear = withoutReleaseYears(sQuery, ctx) || sQuery;
+    const pNoYear = withoutReleaseYears(sParsed, ctx) || sParsed;
 
     if (sParsed === sQuery || (pNoYear && pNoYear === qNoYear)) return true;
 
@@ -1287,6 +1430,43 @@ type MappedCandidate = {
   sig: string;
 };
 
+// releaseKey identifies reposts of one release: the same name and the same
+// size to the megabyte (reposts differ by a few bytes and have their own
+// hash). Unknown sizes are never merged this way.
+function releaseKey(c: MappedCandidate): string {
+  return c.size > 0 ? `${c.title.toLowerCase()}|${Math.round(c.size / 1e6)}` : "";
+}
+
+// CandidateSet keeps one candidate per hash and per releaseKey. With
+// keepNewest a later post replaces an earlier copy; otherwise the first wins.
+class CandidateSet {
+  private byHash = new Map<string, MappedCandidate>();
+  private byRelease = new Map<string, string>();
+  private keepNewest: boolean;
+
+  constructor(keepNewest: boolean) {
+    this.keepNewest = keepNewest;
+  }
+
+  add(c: MappedCandidate): void {
+    const key = releaseKey(c);
+    const prevHash = this.byHash.has(c.hash) ? c.hash : key ? this.byRelease.get(key) : undefined;
+    const prev = prevHash ? this.byHash.get(prevHash) : undefined;
+    if (prev && prevHash) {
+      if (!(this.keepNewest && c.postedEpoch > prev.postedEpoch)) return;
+      this.byHash.delete(prevHash);
+      const prevKey = releaseKey(prev);
+      if (prevKey && this.byRelease.get(prevKey) === prevHash) this.byRelease.delete(prevKey);
+    }
+    this.byHash.set(c.hash, c);
+    if (key) this.byRelease.set(key, c.hash);
+  }
+
+  values(): MappedCandidate[] {
+    return Array.from(this.byHash.values());
+  }
+}
+
 function sortCandidates(candidates: MappedCandidate[], sortOrder: EasynewsSettings["sortOrder"]): MappedCandidate[] {
   if (sortOrder === "size") {
     candidates.sort((a, b) => b.size - a.size);
@@ -1302,7 +1482,9 @@ function filterAndMapPayloads(
   queryMeta: ReleaseMarkers,
   queryTokens: Set<string>,
   strictPhrase: string,
+  yearCtx?: YearContext,
 ): MappedCandidate[] {
+  const ctx = yearCtx || yearContextFromPhrase(strictPhrase, queryMeta.year);
   const minBytes = settings.minSizeMb * 1024 * 1024;
   let customExclude: RegExp | null = null;
   if (settings.excludeRegex) {
@@ -1316,7 +1498,7 @@ function filterAndMapPayloads(
     ? canonLangSet(settings.requireSubs.split(",").map((s) => s.trim()).filter(Boolean))
     : null;
 
-  const byHash = new Map<string, MappedCandidate>();
+  const found = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
 
   for (const payload of payloads) {
     for (const row of payload.rows) {
@@ -1336,7 +1518,7 @@ function filterAndMapPayloads(
 
       const title = normalizeDisplayTitle(row);
       const quality = extractQuality(title, row.fullres);
-      const titleMeta = extractReleaseMarkers(title, quality);
+      const titleMeta = extractReleaseMarkers(title, quality, ctx);
 
       if (settings.discardLowQuality) {
         const tm = TRASH_REJECTION_RE.exec(title);
@@ -1368,7 +1550,7 @@ function filterAndMapPayloads(
         }
       }
 
-      if (settings.strictMatch && !matchesTitle(title, strictPhrase, true)) continue;
+      if (settings.strictMatch && !matchesTitle(title, strictPhrase, true, ctx)) continue;
 
       if (queryMeta.year && titleMeta.year && queryMeta.year !== titleMeta.year) continue;
       if (queryMeta.season !== undefined && titleMeta.season !== undefined && queryMeta.season !== titleMeta.season) continue;
@@ -1416,16 +1598,11 @@ function filterAndMapPayloads(
         sig: row.sig,
       };
 
-      const existing = byHash.get(row.hash);
-      if (!existing) {
-        byHash.set(row.hash, candidate);
-      } else if ((settings.dedupKeepNewest || settings.sortOrder === "newest") && candidate.postedEpoch > existing.postedEpoch) {
-        byHash.set(row.hash, candidate);
-      }
+      found.add(candidate);
     }
   }
 
-  return sortCandidates(Array.from(byHash.values()), settings.sortOrder);
+  return sortCandidates(found.values(), settings.sortOrder);
 }
 
 // ── Batch KV Storage for /ether/open/{id} ─────────────────────────────────────
@@ -1621,6 +1798,8 @@ function collectFallbackEntries(
   for (const v of spellingVariants(titlePart)) {
     pushCandidate(v, false);
   }
+  const spelled = spelledYearTitle(titlePart);
+  if (spelled) pushCandidate(spelled, true);
   for (const alt of alternativeTitles(titlePart, settings.customTitles)) {
     pushCandidate(alt, true);
   }
@@ -1660,7 +1839,7 @@ function runFallbackEntries(
     byQuery.set(item.query, arr);
   }
 
-  const merged = new Map<string, MappedCandidate>();
+  const merged = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
   for (const entry of entries) {
     const payloads = byQuery.get(entry.outbound);
     if (!payloads || payloads.length === 0) continue;
@@ -1671,15 +1850,13 @@ function runFallbackEntries(
       if (overrideMeta.season !== undefined) fbMeta.season = overrideMeta.season;
       if (overrideMeta.episode !== undefined) fbMeta.episode = overrideMeta.episode;
     }
-    const cands = filterAndMapPayloads(payloads, filterSettings, fbMeta, fbTokens, entry.rawPhrase);
-    for (const c of cands) {
-      const existing = merged.get(c.hash);
-      if (!existing || ((settings.dedupKeepNewest || settings.sortOrder === "newest") && c.postedEpoch > existing.postedEpoch)) {
-        merged.set(c.hash, c);
-      }
-    }
+    const fbCtx = yearContextFromPhrase(entry.rawPhrase, overrideMeta?.year);
+    if (fbCtx.year) fbMeta.year = fbCtx.year;
+    else delete fbMeta.year;
+    const cands = filterAndMapPayloads(payloads, filterSettings, fbMeta, fbTokens, entry.rawPhrase, fbCtx);
+    for (const c of cands) merged.add(c);
   }
-  return { rawCount, candidates: sortCandidates(Array.from(merged.values()), settings.sortOrder) };
+  return { rawCount, candidates: sortCandidates(merged.values(), settings.sortOrder) };
 }
 
 function runQueryPipeline(
@@ -1692,7 +1869,12 @@ function runQueryPipeline(
 ) {
   const t0 = Date.now();
   const queryTokens = bypassFilters ? new Set<string>() : new Set(tokenize(rawQuery));
-  const queryMeta = bypassFilters ? {} : extractReleaseMarkers(rawQuery);
+  const queryMeta: ReleaseMarkers = bypassFilters ? {} : extractReleaseMarkers(rawQuery);
+  const yearCtx = yearContextFromPhrase(rawQuery);
+  if (!bypassFilters) {
+    if (yearCtx.year) queryMeta.year = yearCtx.year;
+    else delete queryMeta.year;
+  }
 
   const qOut = buildOutboundQuery(rawQuery, "", settings);
 
@@ -1724,7 +1906,7 @@ function runQueryPipeline(
     rawCount += f.payload.rows.length;
     payloads.push(f.payload);
   }
-  let candidates = filterAndMapPayloads(payloads, filterSettings, queryMeta, queryTokens, rawQuery);
+  let candidates = filterAndMapPayloads(payloads, filterSettings, queryMeta, queryTokens, rawQuery, yearCtx);
   let usedFallback = false;
 
   if (!bypassFilters && candidates.length === 0 && settings.fallbackSearch) {
@@ -1757,7 +1939,7 @@ function runQueryPipeline(
         rawCount += item.payload.rows.length;
         basicPayloads.push(item.payload);
       }
-      candidates = filterAndMapPayloads(basicPayloads, filterSettings, queryMeta, queryTokens, rawQuery);
+      candidates = filterAndMapPayloads(basicPayloads, filterSettings, queryMeta, queryTokens, rawQuery, yearCtx);
     }
   }
 
@@ -1878,8 +2060,10 @@ function handleStream(req: Request) {
       extraParts.push(`S${String(parsed.season).padStart(2, "0")}`);
     }
     // Episode file names rarely carry the show's year, and Easynews and the
-    // token filter both require every query word. Keep the year out of
-    // season/episode queries; queryMeta.year still rejects a different year.
+    // token filter both require every query word, so the main episode query
+    // leaves the year out. A second query with the year runs alongside it
+    // (below): Easynews returns only the largest files, and for short or
+    // common titles the year is what narrows them to the right show.
     if (parsed.season === undefined && parsed.year && !parsed.title.includes(String(parsed.year))) {
       extraParts.push(String(parsed.year));
     }
@@ -1889,13 +2073,26 @@ function handleStream(req: Request) {
   const rawQuery = (parsed.title + suffix).trim();
   const queryTokens = new Set(tokenize(rawQuery));
   const queryMeta = extractReleaseMarkers(rawQuery);
-  if (parsed.year) queryMeta.year = parsed.year;
+  // Year-like numbers in the title are the title's own ("Wonder Woman 1984",
+  // the show "1923"); only the request's year is a release year.
+  const yearCtx = yearContextFromTitle(parsed.title, parsed.year);
+  if (yearCtx.year) queryMeta.year = yearCtx.year;
+  else delete queryMeta.year;
   if (parsed.season !== undefined) queryMeta.season = parsed.season;
   if (parsed.episode !== undefined) queryMeta.episode = parsed.episode;
 
   const qOut = buildOutboundQuery(parsed.title, suffix, settings);
 
   const queriesToRun = [qOut];
+  if (
+    parsed.mediaType === "series" &&
+    parsed.season !== undefined &&
+    parsed.year &&
+    !parsed.title.includes(String(parsed.year))
+  ) {
+    const yearQ = buildOutboundQuery(parsed.title, `${suffix} ${parsed.year}`, settings);
+    if (yearQ && !queriesToRun.includes(yearQ)) queriesToRun.push(yearQ);
+  }
   if (settings.extraTerms) {
     for (const term of settings.extraTerms.split(",").map((s) => s.trim()).filter(Boolean)) {
       const extraQ = `${qOut} ${term}`;
@@ -1910,7 +2107,7 @@ function handleStream(req: Request) {
   try {
     const fetched = fetchEasynewsQueries(queriesToRun, settings, auth, 250, timeoutMs);
     const payloads = fetched.map((f) => f.payload);
-    candidates = filterAndMapPayloads(payloads, settings, queryMeta, queryTokens, rawQuery);
+    candidates = filterAndMapPayloads(payloads, settings, queryMeta, queryTokens, rawQuery, yearCtx);
 
     if (candidates.length === 0 && settings.fallbackSearch) {
       const fbEntries = collectFallbackEntries(rawQuery, parsed.title, suffix, settings, new Set(queriesToRun));
@@ -1924,7 +2121,7 @@ function handleStream(req: Request) {
         const unstrippedFull = sanitizeOutboundQuery(rawQuery);
         if (unstrippedFull && !basicQueries.includes(unstrippedFull)) basicQueries.push(unstrippedFull);
         const basicFetched = fetchEasynewsQueries(basicQueries, basicSettings, auth, 100, callBudgetTimeoutMs(6000), false);
-        candidates = filterAndMapPayloads(basicFetched.map((f) => f.payload), settings, queryMeta, queryTokens, rawQuery);
+        candidates = filterAndMapPayloads(basicFetched.map((f) => f.payload), settings, queryMeta, queryTokens, rawQuery, yearCtx);
       }
     }
   } catch (e: unknown) {
