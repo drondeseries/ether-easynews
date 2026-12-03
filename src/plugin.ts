@@ -83,6 +83,35 @@ const MAX_EXTRA_PAGE_FETCHES = 4;
 
 const TRASH_REJECTION_RE = /\b(?:cam|camrip|hdcam|hd-cam|telesync|telecine|tc|ts|hdts|hd-ts|scr|screener|dvdscr|dvdscreener|bdscr|3d|sbs|ou|h-sbs|h-ou|half-sbs|half-ou|hsbs|hou|halfsbs|halfou|hc|korsub|korean(?:[._\s])*sub)\b/i;
 const YEAR_RE = /\b(19[2-9]\d|20[0-2]\d)\b/;
+
+// releaseYear finds the release year in a title or file name. When another
+// year follows, a year-like number is part of the title if it opens the text
+// ("2001 A Space Odyssey 1968") or is directly followed by the other year
+// ("2012.2009.1080p", "Wonder.Woman.1984.2020"). A lone year keeps its old
+// meaning.
+function releaseYear(text: string): { year: number; index: number } | null {
+  if (!text) return null;
+  const re = new RegExp(YEAR_RE.source, "g");
+  const hits: Array<{ year: number; index: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) hits.push({ year: Number(m[1]), index: m.index });
+  if (hits.length === 0) return null;
+  const lead = /^[\s.\-_([{]*/.exec(text);
+  const leadLen = lead ? lead[0].length : 0;
+  for (let i = 0; i < hits.length - 1; i++) {
+    const h = hits[i];
+    const gap = text.slice(h.index + 4, hits[i + 1].index);
+    const partOfTitle = h.index === leadLen || /^[\s._\-()[\]{}]*$/.test(gap);
+    if (!partOfTitle) return h;
+  }
+  return hits[hits.length - 1];
+}
+
+// withoutYearAt removes the four-digit year at index from text.
+function withoutYearAt(text: string, at: { index: number } | null): string {
+  if (!at) return text;
+  return (text.slice(0, at.index) + " " + text.slice(at.index + 4)).replace(/\s+/g, " ").trim();
+}
 const QUALITY_RE = /(2160|1440|1080|720|480|360)\s*(p|i)?/i;
 const SEASON_EP_RE = /(?:s(\d{1,2})[\s._-]*e(\d{1,3})|(?<!\d)(\d{1,2})x(\d{1,3})(?!\d)|\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})\b|\bep(?:isode)?[\s._-]*(\d{1,3})\b)/i;
 const RANGE_EP_RE = /\bs(\d{1,2})[\s._-]*e(\d{1,3})[\s._-]*(?:-|to|e)[\s._-]*e?(\d{1,3})\b/i;
@@ -994,7 +1023,7 @@ function fetchEasynewsQueries(
 
 function tokenize(text: string): string[] {
   if (!text) return [];
-  const norm = text.toLowerCase().replace(/['’`]/g, "").replace(/[^\w]+/g, " ");
+  const norm = stripAccents(text).toLowerCase().replace(/['’`]/g, "").replace(/[^\w]+/g, " ");
   return norm.split(/\s+/).filter((t) => t.length > 1 && !STOPWORDS.has(t));
 }
 
@@ -1094,8 +1123,8 @@ function extractReleaseMarkers(text: string, qualityHint = ""): ReleaseMarkers {
     }
   }
 
-  const ym = YEAR_RE.exec(text);
-  if (ym) info.year = Number(ym[1]);
+  const ym = releaseYear(text);
+  if (ym) info.year = ym.year;
   const qVal = qualityHint || extractQuality(text);
   if (qVal) info.quality = qVal;
   return info;
@@ -1104,8 +1133,9 @@ function extractReleaseMarkers(text: string, qualityHint = ""): ReleaseMarkers {
 function sanitizeTitle(title: string): string {
   if (!title) return "";
   let res = mapChars(title, { "ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue" });
+  res = stripAccents(res);
   res = res.replace(/&/g, "and");
-  res = res.replace(/[.\-_:\s]+/g, " ");
+  res = res.replace(/[.\-_:\s\u00B7\u2022\u2010-\u2015\u2219\u22C5\u30FB]+/g, " ");
   res = res.replace(/[\[\](){}]/g, " ");
   res = res.replace(/[^\w\s\u00C0-\u00FF]/g, "");
   return res.toLowerCase().trim();
@@ -1114,8 +1144,8 @@ function sanitizeTitle(title: string): string {
 function parseTorrentTitle(title: string): { title: string; year?: number } {
   const dotIdx = title.lastIndexOf(".");
   const name = dotIdx > 0 ? title.slice(0, dotIdx) : title;
-  const ym = YEAR_RE.exec(name);
-  const year = ym ? Number(ym[1]) : undefined;
+  const ym = releaseYear(name);
+  const year = ym ? ym.year : undefined;
   const rm = /\b(2160p|1440p|1080p|720p|480p|360p|4k|uhd|fhd|hd)\b/i.exec(name);
   const sem = SEASON_EP_RE.exec(name) || /\bS(\d{1,2})\b/i.exec(name);
 
@@ -1171,10 +1201,13 @@ function matchesTitle(title: string, query: string, strict: boolean): boolean {
     const parsed = parseTorrentTitle(title);
     if (!parsed.title) return false;
     const sParsed = sanitizeTitle(parsed.title);
-    const qNoYear = sQuery.replace(/\b(19[2-9]\d|20[0-2]\d)\b/g, "").replace(/\s+/g, " ").trim();
-    const pNoYear = sParsed.replace(/\b(19[2-9]\d|20[0-2]\d)\b/g, "").replace(/\s+/g, " ").trim();
-    const qym = YEAR_RE.exec(sQuery);
-    if (qym && parsed.year && String(parsed.year) !== qym[1]) return false;
+    // Remove only the release year: a year-like number can be the title
+    // itself ("2012", "1984") or part of it ("Wonder Woman 1984").
+    const qym = releaseYear(sQuery);
+    if (qym && parsed.year && parsed.year !== qym.year) return false;
+    const qNoYear = withoutYearAt(sQuery, qym) || sQuery;
+    const pym = releaseYear(sParsed);
+    const pNoYear = (pym && parsed.year === pym.year ? withoutYearAt(sParsed, pym) : sParsed) || sParsed;
 
     if (sParsed === sQuery || (pNoYear && pNoYear === qNoYear)) return true;
 
