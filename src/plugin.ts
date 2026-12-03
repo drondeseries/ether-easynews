@@ -504,6 +504,29 @@ function spellingVariants(title: string): string[] {
   return out;
 }
 
+const NUMBER_WORDS = [
+  "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve",
+  "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen",
+];
+const TENS_WORDS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+function twoDigitWords(n: number): string {
+  if (n < 20) return NUMBER_WORDS[n];
+  const t = TENS_WORDS[Math.floor(n / 10)];
+  return n % 10 ? `${t} ${NUMBER_WORDS[n % 10]}` : t;
+}
+
+// spelledYearTitle spells a title that is only a four-digit number the way
+// release names usually write it: "1984" -> "Nineteen Eighty Four"
+// (Nineteen.Eighty-Four.1984...). Numbers like 1905 ("oh five") are skipped.
+function spelledYearTitle(title: string): string {
+  const m = /^\s*(1\d|20)(\d\d)\s*$/.exec(title || "");
+  if (!m) return "";
+  const lo = Number(m[2]);
+  if (lo < 10) return "";
+  return `${twoDigitWords(Number(m[1]))} ${twoDigitWords(lo)}`;
+}
+
 function stripStopwordsFromQuery(qStr: string): string {
   const words = qStr.split(/\s+/).filter(Boolean);
   const kept = words.filter((w) => !STOPWORDS.has(w.toLowerCase()));
@@ -1353,6 +1376,43 @@ type MappedCandidate = {
   sig: string;
 };
 
+// releaseKey identifies reposts of one release: the same name and the same
+// size to the megabyte (reposts differ by a few bytes and have their own
+// hash). Unknown sizes are never merged this way.
+function releaseKey(c: MappedCandidate): string {
+  return c.size > 0 ? `${c.title.toLowerCase()}|${Math.round(c.size / 1e6)}` : "";
+}
+
+// CandidateSet keeps one candidate per hash and per releaseKey. With
+// keepNewest a later post replaces an earlier copy; otherwise the first wins.
+class CandidateSet {
+  private byHash = new Map<string, MappedCandidate>();
+  private byRelease = new Map<string, string>();
+  private keepNewest: boolean;
+
+  constructor(keepNewest: boolean) {
+    this.keepNewest = keepNewest;
+  }
+
+  add(c: MappedCandidate): void {
+    const key = releaseKey(c);
+    const prevHash = this.byHash.has(c.hash) ? c.hash : key ? this.byRelease.get(key) : undefined;
+    const prev = prevHash ? this.byHash.get(prevHash) : undefined;
+    if (prev && prevHash) {
+      if (!(this.keepNewest && c.postedEpoch > prev.postedEpoch)) return;
+      this.byHash.delete(prevHash);
+      const prevKey = releaseKey(prev);
+      if (prevKey && this.byRelease.get(prevKey) === prevHash) this.byRelease.delete(prevKey);
+    }
+    this.byHash.set(c.hash, c);
+    if (key) this.byRelease.set(key, c.hash);
+  }
+
+  values(): MappedCandidate[] {
+    return Array.from(this.byHash.values());
+  }
+}
+
 function sortCandidates(candidates: MappedCandidate[], sortOrder: EasynewsSettings["sortOrder"]): MappedCandidate[] {
   if (sortOrder === "size") {
     candidates.sort((a, b) => b.size - a.size);
@@ -1382,7 +1442,7 @@ function filterAndMapPayloads(
     ? canonLangSet(settings.requireSubs.split(",").map((s) => s.trim()).filter(Boolean))
     : null;
 
-  const byHash = new Map<string, MappedCandidate>();
+  const found = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
 
   for (const payload of payloads) {
     for (const row of payload.rows) {
@@ -1482,16 +1542,11 @@ function filterAndMapPayloads(
         sig: row.sig,
       };
 
-      const existing = byHash.get(row.hash);
-      if (!existing) {
-        byHash.set(row.hash, candidate);
-      } else if ((settings.dedupKeepNewest || settings.sortOrder === "newest") && candidate.postedEpoch > existing.postedEpoch) {
-        byHash.set(row.hash, candidate);
-      }
+      found.add(candidate);
     }
   }
 
-  return sortCandidates(Array.from(byHash.values()), settings.sortOrder);
+  return sortCandidates(found.values(), settings.sortOrder);
 }
 
 // ── Batch KV Storage for /ether/open/{id} ─────────────────────────────────────
@@ -1687,6 +1742,8 @@ function collectFallbackEntries(
   for (const v of spellingVariants(titlePart)) {
     pushCandidate(v, false);
   }
+  const spelled = spelledYearTitle(titlePart);
+  if (spelled) pushCandidate(spelled, true);
   for (const alt of alternativeTitles(titlePart, settings.customTitles)) {
     pushCandidate(alt, true);
   }
@@ -1726,7 +1783,7 @@ function runFallbackEntries(
     byQuery.set(item.query, arr);
   }
 
-  const merged = new Map<string, MappedCandidate>();
+  const merged = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
   for (const entry of entries) {
     const payloads = byQuery.get(entry.outbound);
     if (!payloads || payloads.length === 0) continue;
@@ -1738,14 +1795,9 @@ function runFallbackEntries(
       if (overrideMeta.episode !== undefined) fbMeta.episode = overrideMeta.episode;
     }
     const cands = filterAndMapPayloads(payloads, filterSettings, fbMeta, fbTokens, entry.rawPhrase);
-    for (const c of cands) {
-      const existing = merged.get(c.hash);
-      if (!existing || ((settings.dedupKeepNewest || settings.sortOrder === "newest") && c.postedEpoch > existing.postedEpoch)) {
-        merged.set(c.hash, c);
-      }
-    }
+    for (const c of cands) merged.add(c);
   }
-  return { rawCount, candidates: sortCandidates(Array.from(merged.values()), settings.sortOrder) };
+  return { rawCount, candidates: sortCandidates(merged.values(), settings.sortOrder) };
 }
 
 function runQueryPipeline(
