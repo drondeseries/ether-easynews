@@ -1877,7 +1877,10 @@ function handleStream(req: Request) {
     } else if (parsed.season !== undefined) {
       extraParts.push(`S${String(parsed.season).padStart(2, "0")}`);
     }
-    if (parsed.year && !parsed.title.includes(String(parsed.year))) {
+    // Episode file names rarely carry the show's year, and Easynews and the
+    // token filter both require every query word. Keep the year out of
+    // season/episode queries; queryMeta.year still rejects a different year.
+    if (parsed.season === undefined && parsed.year && !parsed.title.includes(String(parsed.year))) {
       extraParts.push(String(parsed.year));
     }
   }
