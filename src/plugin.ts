@@ -856,6 +856,22 @@ function writeCachedSearch(key: string, payload: SearchPayload): void {
   }
 }
 
+// http.fetchMany returns each entry flat ({status, headers, body}) or as
+// {error}; older drafts nested the answer under `response`. Accept both.
+type FetchManyEntry = {
+  error?: unknown;
+  status?: number;
+  body?: string;
+  response?: { status: number; body?: string };
+};
+
+function fanoutResponse(entry: FetchManyEntry | undefined): { status: number; body?: string } | null {
+  if (!entry || entry.error) return null;
+  if (entry.response && typeof entry.response.status === "number") return entry.response;
+  if (typeof entry.status === "number") return { status: entry.status, body: entry.body };
+  return null;
+}
+
 function fetchEasynewsQueries(
   queries: string[],
   settings: EasynewsSettings,
@@ -900,9 +916,8 @@ function fetchEasynewsQueries(
     let authErr = false;
     let rateLimited = false;
     for (let i = 0; i < batch.length; i++) {
-      const entry = batch[i];
-      if (entry.error || !entry.response) continue;
-      const resp = entry.response;
+      const resp = fanoutResponse(batch[i]);
+      if (!resp) continue;
       if (resp.status === 401 || resp.status === 403) {
         authErr = true;
         continue;
@@ -949,7 +964,7 @@ function fetchEasynewsQueries(
         { concurrency: Math.min(4, extraReqs.length) },
       );
       for (let i = 0; i < batch.length; i++) {
-        const resp = batch[i]?.response;
+        const resp = fanoutResponse(batch[i]);
         if (resp && resp.status >= 200 && resp.status < 300 && resp.body) {
           try {
             const parsed = parseEasynewsJson(resp.body);
