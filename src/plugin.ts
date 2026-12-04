@@ -985,7 +985,35 @@ function readCachedSearch(key: string): SearchPayload | null {
   return null;
 }
 
+// Search results are cached for SEARCH_CACHE_TTL_MS, but every query wrote a
+// key that stayed forever (~45 KB each). Past the plugin's 50 MB KV quota every
+// write failed, including the stream links storeBatchTargets saves, so every
+// play answered "Stream link expired". Keep at most this many cached searches.
+const MAX_SEARCH_CACHE_ENTRIES = 300;
+
+function pruneSearchCache(keep: string): void {
+  try {
+    const keys = ether.kv.list("sc5:");
+    if (!Array.isArray(keys) || keys.length < MAX_SEARCH_CACHE_ENTRIES) return;
+    // Keys are hashes of the query, so their order says nothing about age.
+    // Entries live only minutes, so dropping random ones costs at most a
+    // repeat search.
+    for (let n = keys.length - MAX_SEARCH_CACHE_ENTRIES + 1; n > 0 && keys.length > 0; n--) {
+      const k = keys.splice(Math.floor(Math.random() * keys.length), 1)[0];
+      if (k === keep) continue;
+      try {
+        ether.kv.delete(k);
+      } catch {
+        // Ignore.
+      }
+    }
+  } catch {
+    // Non-fatal.
+  }
+}
+
 function writeCachedSearch(key: string, payload: SearchPayload): void {
+  pruneSearchCache(key);
   try {
     const slim: SearchPayload = {
       downURL: payload.downURL,
