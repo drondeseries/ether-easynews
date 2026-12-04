@@ -12,16 +12,26 @@ Install through Ether's Plugins → Marketplace when this plugin is listed in th
 
 ## Development
 
-This plugin runs in Ether's hosted QuickJS runtime. It has no Node.js dependencies. Validate and package it with the Ether SDK/CLI:
+This plugin runs in Ether's hosted QuickJS runtime. It has no Node.js dependencies. Validate and package it with the Ether SDK/CLI. `ether plugin pack` has no ignore list (it only skips `.git` and `node_modules`), so pack a staged copy without `tests/`, as the release workflow does:
 
 ```sh
-ether plugin check .
-ether plugin pack -o community.easynews-1.0.9.etherpkg .
+stage=$(mktemp -d)
+tar --exclude=.git --exclude=.github --exclude=node_modules --exclude=dist --exclude=tests -cf - . | tar -xf - -C "$stage"
+ether plugin check "$stage"
+ether plugin pack -o community.easynews-1.0.9.etherpkg "$stage"
 ```
+
+### Tests
+
+```sh
+node tests/run.mjs
+```
+
+This needs Node 22.18 or newer, or an older Node 22 with `--experimental-strip-types` (the runner adds the flag by itself). The tests are offline: they replace Ether's host calls (`ether.http`, `ether.kv`, settings and secrets) with an in-memory fake and never contact Easynews. They run in Node, not in QuickJS, so they check the plugin's logic and not the host runtime. The runner fails when no test runs, which a plain `node --test` does not. CI runs the tests on every pull request and push, and a release is only published when they pass.
 
 ## Releases
 
-GitHub Actions checks and packs the plugin on every pull request and every push to `main`. To release, bump `version` in `manifest.json` (and the version above) and merge that to `main`. The workflow then tags `v<version>` and publishes a GitHub release with `community.easynews-<version>.etherpkg` attached and notes generated from the merged pull requests. Pushes to `main` that keep an already released version publish nothing.
+GitHub Actions runs the tests, then checks and packs the plugin, on every pull request and every push to `main`. To release, bump `version` in `manifest.json` (and the version above) and merge that to `main`. The workflow then tags `v<version>` and publishes a GitHub release with `community.easynews-<version>.etherpkg` attached and notes generated from the merged pull requests. Pushes to `main` that keep an already released version publish nothing.
 
 See the [Ether plugin author guide](https://github.com/braedonsaunders/ether/blob/main/sdk/AGENTS.md) and [community catalogue submission instructions](https://github.com/braedonsaunders/ether-plugins#submit-a-plugin).
 
