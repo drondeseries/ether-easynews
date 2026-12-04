@@ -126,7 +126,8 @@ test("failures: a fetch that throws a timeout gives upstream_unavailable", () =>
     },
   });
   const res = plugin.handle(movieReq);
-  assert.equal(res.status, 502);
+  // 504 since a87cb72 (a search timeout answers 504, it used to be 502).
+  assert.equal(res.status, 504);
   assert.equal(res.body.error.code, "upstream_unavailable");
   assertClean(res);
 });

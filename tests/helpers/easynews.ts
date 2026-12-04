@@ -41,3 +41,28 @@ export function json(status: number, body: unknown): FakeResponse {
 export function releaseNames(res: any): string[] {
   return (res.body.streams as any[]).map((s) => s.ether.releaseName).sort();
 }
+
+// A different title per index ("Harbor Aaa", "Harbor Aab", ...), so each search
+// has its own query and cache key.
+export function uniqueTitle(i: number): string {
+  let n = i;
+  let out = "";
+  for (let k = 0; k < 3; k++) {
+    out = String.fromCharCode(97 + (n % 26)) + out;
+    n = Math.floor(n / 26);
+  }
+  return `Harbor ${out[0].toUpperCase()}${out.slice(1)}`;
+}
+
+// Answers any search with the movie fixture renamed to the title in the query,
+// so every uniqueTitle() search finds two releases and stores a stream-link batch.
+export const anyTitleRoute: Route = (req) => {
+  if (!isSearch(req)) return undefined;
+  const m = /^(harbor [a-z]{3})\b/.exec(searchText(req).toLowerCase());
+  const name = m ? m[1].replace(" ", ".") : "Blue.Harbor";
+  return { status: 200, body: fixtureText("movie-search").replaceAll("Blue.Harbor", name) };
+};
+
+export function movieRequest(title: string) {
+  return { method: "GET", path: "/stream/movie/tt0000001.json", query: { title, year: "2015" } };
+}

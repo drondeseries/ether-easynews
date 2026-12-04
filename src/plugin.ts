@@ -77,7 +77,9 @@ const NOISE_WORDS = new Set(["remastered", "extended", "uncut", "director", "cut
 
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const IMDB_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_BATCH_ENTRIES = 40;
+// Stream links stay openable for the newest MAX_BATCH_ENTRIES searches. Ether
+// searches ahead (next episodes, other titles, other users), so keep plenty.
+const MAX_BATCH_ENTRIES = 200;
 const MAX_FALLBACK_QUERIES = 6;
 const MAX_EXTRA_PAGE_FETCHES = 4;
 
@@ -341,14 +343,51 @@ function parseDurationMs(raw: unknown, fallbackMs: number): number {
   return matched && total > 0 ? Math.floor(total) : fallbackMs;
 }
 
-function callBudgetTimeoutMs(capMs: number): number {
+// When the current call started. handle() resets it, because the runtime
+// reuses instances across calls.
+let callStartedAt = Date.now();
+
+// Milliseconds left in the current call's deadline, less a 1.5 s margin for
+// filtering and answering. ether.runtime.limits().deadline is the whole call's
+// budget, not the time left, so the time already spent is subtracted here.
+// When Ether's deadline passes, a host call still running fails with
+// "host call timed out" and the search's results are lost.
+function callBudgetLeftMs(): number {
+  let dl = 15000;
   try {
-    const lim = ether.runtime.limits();
-    const dl = parseDurationMs(lim?.deadline, 15000);
-    return Math.max(1000, Math.min(capMs, dl - 1500));
+    dl = parseDurationMs(ether.runtime.limits()?.deadline, 15000);
   } catch {
-    return capMs;
+    // Keep the default.
   }
+  return dl - 1500 - (Date.now() - callStartedAt);
+}
+
+function callBudgetTimeoutMs(capMs: number): number {
+  return Math.max(1000, Math.min(capMs, callBudgetLeftMs()));
+}
+
+// A follow-up search (fallback phrasing, extra pages) is only worth starting
+// when it can finish before the call's deadline.
+const MIN_FOLLOWUP_BUDGET_MS = 2500;
+
+// Host faults arrive as Errors whose message is "__ETHER_FAULT__{json}".
+// Returns the fault's own message so users never see the raw marker.
+function cleanErrorMessage(message: unknown, fallback: string): string {
+  if (typeof message !== "string" || !message) return fallback;
+  const at = message.indexOf("__ETHER_FAULT__");
+  if (at < 0) return message;
+  try {
+    const fault = JSON.parse(message.slice(at + "__ETHER_FAULT__".length)) as { message?: string };
+    if (typeof fault?.message === "string" && fault.message) return fault.message;
+  } catch {
+    // Fall through.
+  }
+  return fallback;
+}
+
+function isTimeoutFault(e: unknown): boolean {
+  const err = e as { code?: string; message?: string };
+  return err?.code === "timeout" || (typeof err?.message === "string" && err.message.includes("timed out"));
 }
 
 // ── Query Rewriting & Transliteration ─────────────────────────────────────────
@@ -946,7 +985,35 @@ function readCachedSearch(key: string): SearchPayload | null {
   return null;
 }
 
+// Search results are cached for SEARCH_CACHE_TTL_MS, but every query wrote a
+// key that stayed forever (~45 KB each). Past the plugin's 50 MB KV quota every
+// write failed, including the stream links storeBatchTargets saves, so every
+// play answered "Stream link expired". Keep at most this many cached searches.
+const MAX_SEARCH_CACHE_ENTRIES = 300;
+
+function pruneSearchCache(keep: string): void {
+  try {
+    const keys = ether.kv.list("sc5:");
+    if (!Array.isArray(keys) || keys.length < MAX_SEARCH_CACHE_ENTRIES) return;
+    // Keys are hashes of the query, so their order says nothing about age.
+    // Entries live only minutes, so dropping random ones costs at most a
+    // repeat search.
+    for (let n = keys.length - MAX_SEARCH_CACHE_ENTRIES + 1; n > 0 && keys.length > 0; n--) {
+      const k = keys.splice(Math.floor(Math.random() * keys.length), 1)[0];
+      if (k === keep) continue;
+      try {
+        ether.kv.delete(k);
+      } catch {
+        // Ignore.
+      }
+    }
+  } catch {
+    // Non-fatal.
+  }
+}
+
 function writeCachedSearch(key: string, payload: SearchPayload): void {
+  pruneSearchCache(key);
   try {
     const slim: SearchPayload = {
       downURL: payload.downURL,
@@ -1082,12 +1149,17 @@ function fetchEasynewsQueries(
         }
       }
     }
-    if (extraReqs.length > 0) {
+    if (extraReqs.length > 0 && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {
       const pageTimeout = Math.max(1500, Math.min(timeoutMs, callBudgetTimeoutMs(6000)));
-      const batch = ether.http.fetchMany(
-        extraReqs.map((r) => ({ method: "GET", url: r.url, headers, timeoutMs: pageTimeout })),
-        { concurrency: Math.min(4, extraReqs.length) },
-      );
+      let batch: Array<FetchManyEntry | undefined> = [];
+      try {
+        batch = ether.http.fetchMany(
+          extraReqs.map((r) => ({ method: "GET", url: r.url, headers, timeoutMs: pageTimeout })),
+          { concurrency: Math.min(4, extraReqs.length) },
+        );
+      } catch {
+        // Extra pages are optional: keep the first pages' results.
+      }
       for (let i = 0; i < batch.length; i++) {
         const resp = fanoutResponse(batch[i]);
         if (resp && resp.status >= 200 && resp.status < 300 && resp.body) {
@@ -1619,6 +1691,16 @@ type OpenTarget = {
   sig: string;
 };
 
+// Batch keys start with the time in base 36 (8 characters until 2059), so
+// ether.kv.list, which returns keys in alphabetical order, returns them oldest
+// first and storeBatchTargets evicts the oldest batches. Keys made before this
+// change were plain hex hashes; they sort before every time key ("0"-"f" < "m"),
+// so they are evicted first. Batch keys must not contain "_".
+function newBatchKey(rawQuery: string): string {
+  const now = Date.now();
+  return now.toString(36) + fnv1aHex(`${rawQuery}|${now}`);
+}
+
 function storeBatchTargets(batchKey: string, items: MappedCandidate[]): void {
   const map: Record<string, OpenTarget> = {};
   for (let i = 0; i < items.length; i++) {
@@ -2108,31 +2190,21 @@ function handleStream(req: Request) {
     const fetched = fetchEasynewsQueries(queriesToRun, settings, auth, 250, timeoutMs);
     const payloads = fetched.map((f) => f.payload);
     candidates = filterAndMapPayloads(payloads, settings, queryMeta, queryTokens, rawQuery, yearCtx);
-
-    if (candidates.length === 0 && settings.fallbackSearch) {
-      const fbEntries = collectFallbackEntries(rawQuery, parsed.title, suffix, settings, new Set(queriesToRun));
-      if (fbEntries.length > 0) {
-        const fb = runFallbackEntries(fbEntries, settings, settings, queryMeta, auth, 100, false);
-        candidates = fb.candidates;
-      }
-      if (candidates.length === 0 && settings.advancedSearch) {
-        const basicSettings: EasynewsSettings = { ...settings, advancedSearch: false, maxPages: 1 };
-        const basicQueries = [qOut];
-        const unstrippedFull = sanitizeOutboundQuery(rawQuery);
-        if (unstrippedFull && !basicQueries.includes(unstrippedFull)) basicQueries.push(unstrippedFull);
-        const basicFetched = fetchEasynewsQueries(basicQueries, basicSettings, auth, 100, callBudgetTimeoutMs(6000), false);
-        candidates = filterAndMapPayloads(basicFetched.map((f) => f.payload), settings, queryMeta, queryTokens, rawQuery, yearCtx);
-      }
-    }
   } catch (e: unknown) {
     const err = e as { status?: number; code?: string; message?: string; retryAfterSeconds?: number };
+    if (isTimeoutFault(err)) {
+      return {
+        status: 504,
+        body: { error: { code: "upstream_unavailable", message: "Easynews did not answer in time; try again." } },
+      };
+    }
     if (err && err.code) {
       return {
         status: err.status || 502,
         body: {
           error: {
             code: err.code,
-            message: err.message || "Easynews search failed.",
+            message: cleanErrorMessage(err.message, "Easynews search failed."),
             ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
           },
         },
@@ -2144,10 +2216,33 @@ function handleStream(req: Request) {
     };
   }
 
+  // The main search answered but nothing matched: try other phrasings while
+  // there is time. These are optional, so a fallback that fails or runs out
+  // of time leaves the main search's empty answer instead of an error.
+  if (candidates.length === 0 && settings.fallbackSearch) {
+    try {
+      const fbEntries = collectFallbackEntries(rawQuery, parsed.title, suffix, settings, new Set(queriesToRun));
+      if (fbEntries.length > 0 && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {
+        const fb = runFallbackEntries(fbEntries, settings, settings, queryMeta, auth, 100, false);
+        candidates = fb.candidates;
+      }
+      if (candidates.length === 0 && settings.advancedSearch && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {
+        const basicSettings: EasynewsSettings = { ...settings, advancedSearch: false, maxPages: 1 };
+        const basicQueries = [qOut];
+        const unstrippedFull = sanitizeOutboundQuery(rawQuery);
+        if (unstrippedFull && !basicQueries.includes(unstrippedFull)) basicQueries.push(unstrippedFull);
+        const basicFetched = fetchEasynewsQueries(basicQueries, basicSettings, auth, 100, callBudgetTimeoutMs(6000), false);
+        candidates = filterAndMapPayloads(basicFetched.map((f) => f.payload), settings, queryMeta, queryTokens, rawQuery, yearCtx);
+      }
+    } catch {
+      // Keep the main search's answer.
+    }
+  }
+
   const capped = candidates.slice(0, settings.maxResults);
   if (capped.length === 0) return { status: 200, body: { streams: [] } };
 
-  const batchKey = fnv1aHex(`${rawQuery}|${Date.now()}`);
+  const batchKey = newBatchKey(rawQuery);
   storeBatchTargets(batchKey, capped);
 
   const streams = capped.map((c, idx) => {
@@ -2424,6 +2519,7 @@ function handleOverview() {
 }
 
 export function handle(req: Request) {
+  callStartedAt = Date.now();
   if (req.path === "/ether/configure") return handleConfigure(req);
   if (req.path === "/ether/health") return handleHealth();
   if (req.path === "/ether/test") return handleTest();
@@ -2473,4 +2569,9 @@ export const _internals = {
   mapLanguagesIso1,
   fnv1aHex,
   base64EncodeUtf8,
+  MAX_BATCH_ENTRIES,
+  MAX_SEARCH_CACHE_ENTRIES,
+  MIN_FOLLOWUP_BUDGET_MS,
+  callBudgetLeftMs,
+  callBudgetTimeoutMs,
 };

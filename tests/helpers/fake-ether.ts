@@ -37,6 +37,13 @@ export type FakeEther = {
   reset(): void;
 };
 
+// The Error the host throws when a call fails, e.g. hostFault("timeout", "host call timed out").
+export function hostFault(code: string, message: string): Error {
+  const e = new Error(`__ETHER_FAULT__${JSON.stringify({ code, message })}`);
+  (e as any).code = code;
+  return e;
+}
+
 function schemaDefaults(): Record<string, unknown> {
   const path = fileURLToPath(new URL("../../settings.schema.json", import.meta.url));
   const schema = JSON.parse(readFileSync(path, "utf8"));
@@ -78,8 +85,9 @@ export function installFakeEther(opts: FakeEtherOptions = {}): FakeEther {
       get: (k: string) => (kv.has(k) ? (kv.get(k) as string) : null),
       put: (k: string, v: string) => void kv.set(k, v),
       delete: (k: string) => void kv.delete(k),
-      // Keys with the prefix, oldest first (insertion order).
-      list: (prefix = "") => Array.from(kv.keys()).filter((k) => k.startsWith(prefix)),
+      // Keys with the prefix in alphabetical order, like the real host. The
+      // stream-link eviction bug only shows with this ordering (not insertion order).
+      list: (prefix = "") => Array.from(kv.keys()).filter((k) => k.startsWith(prefix)).sort(),
     },
     runtime: { limits: () => ({ deadline: "15s", ...(opts.limits || {}) }) },
     settings: { get: () => ({ ...settings }) },
