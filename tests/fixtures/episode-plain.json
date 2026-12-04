@@ -1,0 +1,76 @@
+{
+  "data": [
+    {
+      "hash": "fixturehash0007",
+      "id": "fixturehx7",
+      "fn": "Pine.Valley.S02E03.1080p.WEB-DL.x264",
+      "extension": ".mkv",
+      "size": 1200000000,
+      "runtime": 6000,
+      "yres": 1080,
+      "type": "VIDEO",
+      "timestamp": 1700000007,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig7",
+      "subject": "invented subject 7",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    },
+    {
+      "hash": "fixturehash0008",
+      "id": "fixturehx8",
+      "fn": "Pine.Valley.S02E04.1080p.WEB-DL.x264",
+      "extension": ".mkv",
+      "size": 1300000000,
+      "runtime": 6000,
+      "yres": 1080,
+      "type": "VIDEO",
+      "timestamp": 1700000008,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig8",
+      "subject": "invented subject 8",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    },
+    {
+      "hash": "fixturehash0009",
+      "id": "fixturehx9",
+      "fn": "Pine.Valley.S02.COMPLETE.1080p.WEB-DL.x264",
+      "extension": ".mkv",
+      "size": 15000000000,
+      "runtime": 6000,
+      "yres": 1080,
+      "type": "VIDEO",
+      "timestamp": 1700000009,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig9",
+      "subject": "invented subject 9",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    }
+  ],
+  "numPages": 1,
+  "returned": 3,
+  "sid": "fixturesid",
+  "downURL": "https://members.easynews.com/dl",
+  "dlFarm": "farm1",
+  "dlPort": "443"
+}

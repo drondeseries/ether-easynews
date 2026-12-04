@@ -1,0 +1,54 @@
+{
+  "data": [
+    {
+      "hash": "fixturehash0010",
+      "id": "fixturehx10",
+      "fn": "Pine.Valley.2019.S02E03.720p.HDTV.x264",
+      "extension": ".mkv",
+      "size": 800000000,
+      "runtime": 6000,
+      "yres": 720,
+      "type": "VIDEO",
+      "timestamp": 1700000010,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig10",
+      "subject": "invented subject 10",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    },
+    {
+      "hash": "fixturehash0011",
+      "id": "fixturehx11",
+      "fn": "Pine.Valley.2019.S02E05.720p.HDTV.x264",
+      "extension": ".mkv",
+      "size": 810000000,
+      "runtime": 6000,
+      "yres": 720,
+      "type": "VIDEO",
+      "timestamp": 1700000011,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig11",
+      "subject": "invented subject 11",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    }
+  ],
+  "numPages": 1,
+  "returned": 2,
+  "sid": "fixturesid",
+  "downURL": "https://members.easynews.com/dl",
+  "dlFarm": "farm1",
+  "dlPort": "443"
+}
