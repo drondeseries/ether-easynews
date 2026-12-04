@@ -77,7 +77,9 @@ const NOISE_WORDS = new Set(["remastered", "extended", "uncut", "director", "cut
 
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const IMDB_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_BATCH_ENTRIES = 40;
+// Stream links stay openable for the newest MAX_BATCH_ENTRIES searches. Ether
+// searches ahead (next episodes, other titles, other users), so keep plenty.
+const MAX_BATCH_ENTRIES = 200;
 const MAX_FALLBACK_QUERIES = 6;
 const MAX_EXTRA_PAGE_FETCHES = 4;
 
@@ -1619,6 +1621,16 @@ type OpenTarget = {
   sig: string;
 };
 
+// Batch keys start with the time in base 36 (8 characters until 2059), so
+// ether.kv.list, which returns keys in alphabetical order, returns them oldest
+// first and storeBatchTargets evicts the oldest batches. Keys made before this
+// change were plain hex hashes; they sort before every time key ("0"-"f" < "m"),
+// so they are evicted first. Batch keys must not contain "_".
+function newBatchKey(rawQuery: string): string {
+  const now = Date.now();
+  return now.toString(36) + fnv1aHex(`${rawQuery}|${now}`);
+}
+
 function storeBatchTargets(batchKey: string, items: MappedCandidate[]): void {
   const map: Record<string, OpenTarget> = {};
   for (let i = 0; i < items.length; i++) {
@@ -2147,7 +2159,7 @@ function handleStream(req: Request) {
   const capped = candidates.slice(0, settings.maxResults);
   if (capped.length === 0) return { status: 200, body: { streams: [] } };
 
-  const batchKey = fnv1aHex(`${rawQuery}|${Date.now()}`);
+  const batchKey = newBatchKey(rawQuery);
   storeBatchTargets(batchKey, capped);
 
   const streams = capped.map((c, idx) => {
