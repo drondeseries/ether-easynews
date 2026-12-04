@@ -343,14 +343,51 @@ function parseDurationMs(raw: unknown, fallbackMs: number): number {
   return matched && total > 0 ? Math.floor(total) : fallbackMs;
 }
 
-function callBudgetTimeoutMs(capMs: number): number {
+// When the current call started. handle() resets it, because the runtime
+// reuses instances across calls.
+let callStartedAt = Date.now();
+
+// Milliseconds left in the current call's deadline, less a 1.5 s margin for
+// filtering and answering. ether.runtime.limits().deadline is the whole call's
+// budget, not the time left, so the time already spent is subtracted here.
+// When Ether's deadline passes, a host call still running fails with
+// "host call timed out" and the search's results are lost.
+function callBudgetLeftMs(): number {
+  let dl = 15000;
   try {
-    const lim = ether.runtime.limits();
-    const dl = parseDurationMs(lim?.deadline, 15000);
-    return Math.max(1000, Math.min(capMs, dl - 1500));
+    dl = parseDurationMs(ether.runtime.limits()?.deadline, 15000);
   } catch {
-    return capMs;
+    // Keep the default.
   }
+  return dl - 1500 - (Date.now() - callStartedAt);
+}
+
+function callBudgetTimeoutMs(capMs: number): number {
+  return Math.max(1000, Math.min(capMs, callBudgetLeftMs()));
+}
+
+// A follow-up search (fallback phrasing, extra pages) is only worth starting
+// when it can finish before the call's deadline.
+const MIN_FOLLOWUP_BUDGET_MS = 2500;
+
+// Host faults arrive as Errors whose message is "__ETHER_FAULT__{json}".
+// Returns the fault's own message so users never see the raw marker.
+function cleanErrorMessage(message: unknown, fallback: string): string {
+  if (typeof message !== "string" || !message) return fallback;
+  const at = message.indexOf("__ETHER_FAULT__");
+  if (at < 0) return message;
+  try {
+    const fault = JSON.parse(message.slice(at + "__ETHER_FAULT__".length)) as { message?: string };
+    if (typeof fault?.message === "string" && fault.message) return fault.message;
+  } catch {
+    // Fall through.
+  }
+  return fallback;
+}
+
+function isTimeoutFault(e: unknown): boolean {
+  const err = e as { code?: string; message?: string };
+  return err?.code === "timeout" || (typeof err?.message === "string" && err.message.includes("timed out"));
 }
 
 // ── Query Rewriting & Transliteration ─────────────────────────────────────────
@@ -1084,12 +1121,17 @@ function fetchEasynewsQueries(
         }
       }
     }
-    if (extraReqs.length > 0) {
+    if (extraReqs.length > 0 && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {
       const pageTimeout = Math.max(1500, Math.min(timeoutMs, callBudgetTimeoutMs(6000)));
-      const batch = ether.http.fetchMany(
-        extraReqs.map((r) => ({ method: "GET", url: r.url, headers, timeoutMs: pageTimeout })),
-        { concurrency: Math.min(4, extraReqs.length) },
-      );
+      let batch: Array<FetchManyEntry | undefined> = [];
+      try {
+        batch = ether.http.fetchMany(
+          extraReqs.map((r) => ({ method: "GET", url: r.url, headers, timeoutMs: pageTimeout })),
+          { concurrency: Math.min(4, extraReqs.length) },
+        );
+      } catch {
+        // Extra pages are optional: keep the first pages' results.
+      }
       for (let i = 0; i < batch.length; i++) {
         const resp = fanoutResponse(batch[i]);
         if (resp && resp.status >= 200 && resp.status < 300 && resp.body) {
@@ -2120,31 +2162,21 @@ function handleStream(req: Request) {
     const fetched = fetchEasynewsQueries(queriesToRun, settings, auth, 250, timeoutMs);
     const payloads = fetched.map((f) => f.payload);
     candidates = filterAndMapPayloads(payloads, settings, queryMeta, queryTokens, rawQuery, yearCtx);
-
-    if (candidates.length === 0 && settings.fallbackSearch) {
-      const fbEntries = collectFallbackEntries(rawQuery, parsed.title, suffix, settings, new Set(queriesToRun));
-      if (fbEntries.length > 0) {
-        const fb = runFallbackEntries(fbEntries, settings, settings, queryMeta, auth, 100, false);
-        candidates = fb.candidates;
-      }
-      if (candidates.length === 0 && settings.advancedSearch) {
-        const basicSettings: EasynewsSettings = { ...settings, advancedSearch: false, maxPages: 1 };
-        const basicQueries = [qOut];
-        const unstrippedFull = sanitizeOutboundQuery(rawQuery);
-        if (unstrippedFull && !basicQueries.includes(unstrippedFull)) basicQueries.push(unstrippedFull);
-        const basicFetched = fetchEasynewsQueries(basicQueries, basicSettings, auth, 100, callBudgetTimeoutMs(6000), false);
-        candidates = filterAndMapPayloads(basicFetched.map((f) => f.payload), settings, queryMeta, queryTokens, rawQuery, yearCtx);
-      }
-    }
   } catch (e: unknown) {
     const err = e as { status?: number; code?: string; message?: string; retryAfterSeconds?: number };
+    if (isTimeoutFault(err)) {
+      return {
+        status: 504,
+        body: { error: { code: "upstream_unavailable", message: "Easynews did not answer in time; try again." } },
+      };
+    }
     if (err && err.code) {
       return {
         status: err.status || 502,
         body: {
           error: {
             code: err.code,
-            message: err.message || "Easynews search failed.",
+            message: cleanErrorMessage(err.message, "Easynews search failed."),
             ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
           },
         },
@@ -2154,6 +2186,29 @@ function handleStream(req: Request) {
       status: 502,
       body: { error: { code: "upstream_unavailable", message: "Easynews search failed." } },
     };
+  }
+
+  // The main search answered but nothing matched: try other phrasings while
+  // there is time. These are optional, so a fallback that fails or runs out
+  // of time leaves the main search's empty answer instead of an error.
+  if (candidates.length === 0 && settings.fallbackSearch) {
+    try {
+      const fbEntries = collectFallbackEntries(rawQuery, parsed.title, suffix, settings, new Set(queriesToRun));
+      if (fbEntries.length > 0 && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {
+        const fb = runFallbackEntries(fbEntries, settings, settings, queryMeta, auth, 100, false);
+        candidates = fb.candidates;
+      }
+      if (candidates.length === 0 && settings.advancedSearch && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {
+        const basicSettings: EasynewsSettings = { ...settings, advancedSearch: false, maxPages: 1 };
+        const basicQueries = [qOut];
+        const unstrippedFull = sanitizeOutboundQuery(rawQuery);
+        if (unstrippedFull && !basicQueries.includes(unstrippedFull)) basicQueries.push(unstrippedFull);
+        const basicFetched = fetchEasynewsQueries(basicQueries, basicSettings, auth, 100, callBudgetTimeoutMs(6000), false);
+        candidates = filterAndMapPayloads(basicFetched.map((f) => f.payload), settings, queryMeta, queryTokens, rawQuery, yearCtx);
+      }
+    } catch {
+      // Keep the main search's answer.
+    }
   }
 
   const capped = candidates.slice(0, settings.maxResults);
@@ -2436,6 +2491,7 @@ function handleOverview() {
 }
 
 export function handle(req: Request) {
+  callStartedAt = Date.now();
   if (req.path === "/ether/configure") return handleConfigure(req);
   if (req.path === "/ether/health") return handleHealth();
   if (req.path === "/ether/test") return handleTest();
