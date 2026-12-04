@@ -2435,3 +2435,42 @@ export function handle(req: Request) {
 }
 
 (globalThis as any).handle = handle;
+
+// Internal helpers, exported for the unit tests in tests/. The host only calls handle().
+export const _internals = {
+  yearHits,
+  yearContextFromTitle,
+  yearContextFromPhrase,
+  releaseYear,
+  withoutReleaseYears,
+  parseTorrentTitle,
+  matchesTitle,
+  tokenize,
+  isTokenSubset,
+  sanitizeTitle,
+  buildOutboundQuery,
+  sanitizeOutboundQuery,
+  stripStopwordsFromQuery,
+  applyQueryReplace,
+  parseQueryReplaceRules,
+  alternativeTitles,
+  parseCustomTitles,
+  spellingVariants,
+  spelledYearTitle,
+  parseEasynewsJson,
+  parseByteSize,
+  parseDurationSeconds,
+  parseDurationMs,
+  normalizeSettings,
+  extractQuality,
+  extractReleaseMarkers,
+  filterAndMapPayloads,
+  releaseKey,
+  CandidateSet,
+  sortCandidates,
+  formatBytes,
+  formatDurationHms,
+  mapLanguagesIso1,
+  fnv1aHex,
+  base64EncodeUtf8,
+};

@@ -1,0 +1,97 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { _internals as I } from "../../src/plugin.ts";
+
+test("sanitizeTitle", () => {
+  const cases: Array<[string, string]> = [
+    ["", ""],
+    ["The.Matrix", "the matrix"],
+    ["Tom & Jerry", "tom and jerry"],
+    ["Amélie", "amelie"],
+    ["WALL·E", "wall e"],
+    ["Schindler's List", "schindlers list"],
+    ["Mission: Impossible - Fallout", "mission impossible fallout"],
+    ["Käse_Straße", "kaese strasse"],
+  ];
+  for (const [input, want] of cases) assert.equal(I.sanitizeTitle(input), want, input);
+});
+
+test("sanitizeTitle collapses the spaces that bracket removal leaves", { todo: "brackets are replaced by spaces after whitespace is collapsed, so '[Group] Name (2020)' becomes 'group  name  2020' with doubled spaces" }, () => {
+  assert.equal(I.sanitizeTitle("[Group] Name (2020)"), "group name 2020");
+});
+
+test("tokenize drops stopwords, one-letter tokens, apostrophes and accents", () => {
+  assert.deepEqual(I.tokenize("The Lord of the Rings"), ["lord", "rings"]);
+  assert.deepEqual(I.tokenize("Schindler's List"), ["schindlers", "list"]);
+  assert.deepEqual(I.tokenize("Amélie"), ["amelie"]);
+  assert.deepEqual(I.tokenize("A B Cd"), ["cd"]);
+  assert.deepEqual(I.tokenize(""), []);
+});
+
+test("isTokenSubset", () => {
+  assert.equal(I.isTokenSubset(new Set(["a1", "b2"]), new Set(["a1", "b2", "c3"])), true);
+  assert.equal(I.isTokenSubset(new Set(["a1", "zz"]), new Set(["a1", "b2"])), false);
+  assert.equal(I.isTokenSubset(new Set(["a1"]), new Set()), false);
+  assert.equal(I.isTokenSubset(new Set(), new Set(["a1"])), true);
+});
+
+test("isTokenSubset: a bare season token matches an sXXeYY token", () => {
+  assert.equal(I.isTokenSubset(new Set(["show", "s01"]), new Set(["show", "s01e05"])), true);
+  assert.equal(I.isTokenSubset(new Set(["show", "s02"]), new Set(["show", "s01e05"])), false);
+});
+
+type Case = [title: string, query: string, strict: boolean, want: boolean, note?: string];
+const matchCases: Case[] = [
+  // strict mode, movies
+  ["The.Matrix.1999.1080p.BluRay.x264.mkv", "The Matrix 1999", true, true],
+  ["The.Matrix.1999.1080p.BluRay.x264.mkv", "The Matrix", true, true],
+  ["Matrix.1999.1080p.BluRay.x264.mkv", "The Matrix", true, true, "stopwords are ignored"],
+  ["The.Matrix.Reloaded.2003.1080p.BluRay.x264.mkv", "The Matrix", true, false, "a longer title that only contains the query"],
+  ["The.Matrix.1999.1080p.mkv", "The Matrix 2003", true, false, "wrong year"],
+  ["The.Matrix.Extended.1999.1080p.mkv", "The Matrix", true, true, "noise words are allowed"],
+  ["Tom.and.Jerry.2021.1080p.WEB-DL.mkv", "Tom & Jerry", true, true, "& vs and"],
+  ["Tom.&.Jerry.2021.1080p.WEB-DL.mkv", "Tom and Jerry", true, true],
+  ["Schindlers.List.1993.1080p.BluRay.mkv", "Schindler's List", true, true, "apostrophe"],
+  ["Amelie.2001.1080p.BluRay.mkv", "Amélie", true, true, "accents"],
+  ["Wall.E.2008.1080p.BluRay.mkv", "WALL·E", true, true, "punctuation"],
+  ["Wonder.Woman.1984.2020.1080p.BluRay.mkv", "Wonder Woman 1984", true, true, "title that contains a year"],
+  ["Wonder.Woman.2017.1080p.BluRay.mkv", "Wonder Woman 1984", true, false, "other film with the same start"],
+  ["1917.2019.1080p.BluRay.x264.mkv", "1917", true, true, "title that is a year"],
+  ["Blade.Runner.2049.2017.1080p.BluRay.mkv", "Blade Runner 2049", true, true],
+  ["Blade.Runner.1982.Final.Cut.1080p.mkv", "Blade Runner 2049", true, false],
+  ["Alien.Resurrection.1997.1080p.mkv", "Alien", true, false, "sequel title"],
+  ["Toy.Story.2.1999.1080p.mkv", "Toy Story 2", true, true, "sequel number is part of the title"],
+  ["Toy.Story.1995.1080p.mkv", "Toy Story 2", true, false],
+  // strict mode, episodes
+  ["Show.Name.S01E02.1080p.WEB-DL.mkv", "Show Name S01E02", true, true],
+  ["Show.Name.2019.S01E02.1080p.WEB-DL.mkv", "Show Name S01E02", true, true, "show year before the marker"],
+  ["Show.Name.S01E03.1080p.WEB-DL.mkv", "Show Name S01E02", true, true, "episode numbers are checked later, not here"],
+  ["Other.Show.S01E02.1080p.mkv", "Show Name S01E02", true, false],
+  ["Show.Name.1080p.mkv", "Show Name S01E02", true, false, "no episode marker"],
+  // loose mode
+  ["The.Matrix.Reloaded.2003.1080p.BluRay.mkv", "The Matrix", false, true, "loose accepts a longer title"],
+  ["Completely.Different.2003.1080p.mkv", "The Matrix", false, false],
+  ["Show.Name.S01E02.1080p.mkv", "Show Name S01E02", false, true],
+  ["Show.Name.S02E02.1080p.mkv", "Show Name S01E02", false, false],
+];
+for (const [title, query, strict, want, note] of matchCases) {
+  test(`matchesTitle ${strict ? "strict" : "loose"}: ${title} vs "${query}" -> ${want}${note ? " (" + note + ")" : ""}`, () => {
+    assert.equal(I.matchesTitle(title, query, strict), want);
+  });
+}
+
+test("matchesTitle: the title '2012' (a year-like number) with the request year", () => {
+  const ctx = I.yearContextFromTitle("2012", 2009);
+  assert.equal(I.matchesTitle("2012.2009.1080p.BluRay.x264.mkv", "2012", true, ctx), true);
+  assert.equal(I.matchesTitle("2012.2010.1080p.BluRay.x264.mkv", "2012", true, ctx), false);
+});
+
+test("matchesTitle with an empty query matches everything", () => {
+  assert.equal(I.matchesTitle("Anything.2020.mkv", "", true), true);
+});
+
+test("matchesTitle uses the supplied year context for a title that is a year", () => {
+  const ctx = I.yearContextFromTitle("1917", 2019);
+  assert.equal(I.matchesTitle("1917.2019.1080p.mkv", "1917", true, ctx), true);
+  assert.equal(I.matchesTitle("1917.2020.1080p.mkv", "1917", true, ctx), false);
+});

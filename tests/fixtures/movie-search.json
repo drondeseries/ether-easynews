@@ -1,0 +1,142 @@
+{
+  "data": [
+    {
+      "hash": "fixturehash0001",
+      "id": "fixturehx1",
+      "fn": "Blue.Harbor.2015.1080p.WEB-DL.x264",
+      "extension": ".mkv",
+      "size": 4200000000,
+      "runtime": 6000,
+      "yres": 1080,
+      "type": "VIDEO",
+      "timestamp": 1700000001,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig1",
+      "subject": "invented subject 1",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    },
+    {
+      "hash": "fixturehash0002",
+      "id": "fixturehx2",
+      "fn": "Blue.Harbor.2015.2160p.BluRay.x265",
+      "extension": ".mkv",
+      "size": 9000000000,
+      "runtime": 6000,
+      "yres": 2160,
+      "type": "VIDEO",
+      "timestamp": 1700000002,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig2",
+      "subject": "invented subject 2",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    },
+    {
+      "hash": "fixturehash0003",
+      "id": "fixturehx3",
+      "fn": "Red.Harbor.2015.1080p.WEB-DL.x264",
+      "extension": ".mkv",
+      "size": 4000000000,
+      "runtime": 6000,
+      "yres": 1080,
+      "type": "VIDEO",
+      "timestamp": 1700000003,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig3",
+      "subject": "invented subject 3",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    },
+    {
+      "hash": "fixturehash0004",
+      "id": "fixturehx4",
+      "fn": "Blue.Harbor.1998.1080p.BluRay.x264",
+      "extension": ".mkv",
+      "size": 3900000000,
+      "runtime": 6000,
+      "yres": 1080,
+      "type": "VIDEO",
+      "timestamp": 1700000004,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig4",
+      "subject": "invented subject 4",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    },
+    {
+      "hash": "fixturehash0005",
+      "id": "fixturehx5",
+      "fn": "Blue.Harbor.2015.720p.WEB-DL.x264",
+      "extension": ".mkv",
+      "size": 30000000,
+      "runtime": 6000,
+      "yres": 720,
+      "type": "VIDEO",
+      "timestamp": 1700000005,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig5",
+      "subject": "invented subject 5",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    },
+    {
+      "hash": "fixturehash0006",
+      "id": "fixturehx6",
+      "fn": "Blue.Harbor.2015.HDCAM.x264",
+      "extension": ".mkv",
+      "size": 1500000000,
+      "runtime": 6000,
+      "yres": 1080,
+      "type": "VIDEO",
+      "timestamp": 1700000006,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig6",
+      "subject": "invented subject 6",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    }
+  ],
+  "numPages": 1,
+  "returned": 6,
+  "sid": "fixturesid",
+  "downURL": "https://members.easynews.com/dl",
+  "dlFarm": "farm1",
+  "dlPort": "443"
+}

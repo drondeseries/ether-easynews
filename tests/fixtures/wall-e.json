@@ -1,0 +1,54 @@
+{
+  "data": [
+    {
+      "hash": "fixturehash0014",
+      "id": "fixturehx14",
+      "fn": "WALL-E.2008.1080p.BluRay.x264",
+      "extension": ".mkv",
+      "size": 6000000000,
+      "runtime": 6000,
+      "yres": 1080,
+      "type": "VIDEO",
+      "timestamp": 1700000014,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig14",
+      "subject": "invented subject 14",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    },
+    {
+      "hash": "fixturehash0015",
+      "id": "fixturehx15",
+      "fn": "Wall.Street.2008.1080p.BluRay.x264",
+      "extension": ".mkv",
+      "size": 4000000000,
+      "runtime": 6000,
+      "yres": 1080,
+      "type": "VIDEO",
+      "timestamp": 1700000015,
+      "password": false,
+      "virus": false,
+      "sig": "fixturesig15",
+      "subject": "invented subject 15",
+      "poster": "poster@example.invalid",
+      "vcodec": "h264",
+      "acodec": "aac",
+      "alang": [
+        "eng"
+      ],
+      "slang": []
+    }
+  ],
+  "numPages": 1,
+  "returned": 2,
+  "sid": "fixturesid",
+  "downURL": "https://members.easynews.com/dl",
+  "dlFarm": "farm1",
+  "dlPort": "443"
+}
