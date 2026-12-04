@@ -2569,4 +2569,9 @@ export const _internals = {
   mapLanguagesIso1,
   fnv1aHex,
   base64EncodeUtf8,
+  MAX_BATCH_ENTRIES,
+  MAX_SEARCH_CACHE_ENTRIES,
+  MIN_FOLLOWUP_BUDGET_MS,
+  callBudgetLeftMs,
+  callBudgetTimeoutMs,
 };
