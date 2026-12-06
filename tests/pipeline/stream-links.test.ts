@@ -87,3 +87,114 @@ test("stream links: batch keys have no underscore and sort by time", () => {
   assert.ok(keys.every((k) => !k.includes("_")));
   assert.deepEqual([...keys].sort(), keys, "alphabetical order is age order");
 });
+
+// A batch id is "<batchKey>_<index>". The index must be a plain number and an
+// own key of the stored map: "constructor", "toString" and "__proto__" are not.
+test("stream links: prototype-style item keys answer 404", () => {
+  n = 0;
+  const id = search();
+  const batch = id.split("_")[0];
+  for (const item of ["constructor", "__proto__", "toString", "hasOwnProperty", "01x", "-1", "99999"]) {
+    const res = open(`${batch}_${item}`);
+    assert.equal(res.status, 404, item);
+    assert.equal(res.body.error.message, "Stream link expired; search again.", item);
+  }
+  assert.equal(open(id).status, 200, "the real id still opens");
+});
+
+test("stream links: a batch is stored with a timestamp and opens", () => {
+  n = 0;
+  const id = search();
+  const stored = JSON.parse(fake.kv.get("b:" + id.split("_")[0]) as string);
+  assert.equal(stored.v, 2);
+  assert.equal(stored.ts, Date.now());
+  assert.ok(stored.items["0"].downURL !== undefined);
+  assert.equal(open(id).status, 200);
+});
+
+test("stream links: an old-format batch without a timestamp still opens after an upgrade", () => {
+  const target = { downURL: "x", dlFarm: "f", dlPort: "1", sid: "s", hash: "h", itemId: "i", fn: "f", ext: ".mkv", sig: "g" };
+  fake.kv.set("b:old1", JSON.stringify({ "0": target, "1": target }));
+  assert.equal(open("old1_0").status, 200);
+  assert.equal(open("old1_1").status, 200);
+  assert.equal(open("old1_2").status, 404);
+  assert.equal(open("old1_constructor").status, 404);
+});
+
+test("stream links: no age cap yet, a month-old link still opens", () => {
+  n = 0;
+  const id = search();
+  mock.timers.tick(30 * 24 * 3600 * 1000);
+  assert.equal(open(id).status, 200);
+});
+
+// A save that fails must not hand out streams that open as 404.
+function failPut(times: number): () => void {
+  const kv = (globalThis as any).ether.kv;
+  const orig = kv.put;
+  let left = times;
+  kv.put = (k: string, v: string) => {
+    if (k.startsWith("b:") && left > 0) {
+      left--;
+      throw new Error("quota");
+    }
+    orig(k, v);
+  };
+  return () => {
+    kv.put = orig;
+  };
+}
+
+test("stream links: a save that keeps failing answers a temporary error, not streams", () => {
+  n = 0;
+  const restore = failPut(Infinity);
+  try {
+    const res = plugin.handle(movieRequest(uniqueTitle(n++)));
+    assert.equal(res.status, 503);
+    assert.equal(res.body.streams, undefined);
+    assert.equal(res.body.error.code, "upstream_unavailable");
+    assert.ok(res.body.error.retryAfterSeconds > 0);
+  } finally {
+    restore();
+  }
+});
+
+test("stream links: a save that fails once succeeds after pruning only the oldest batches", () => {
+  n = 0;
+  const target = { downURL: "x", dlFarm: "f", dlPort: "1", sid: "s", hash: "h", itemId: "i", fn: "f", ext: ".mkv", sig: "g" };
+  // Five old-format batches (no timestamp) and five timestamped ones; "z" sorts
+  // last by key but is the newest by time.
+  for (let i = 0; i < 5; i++) fake.kv.set("b:a" + i, JSON.stringify({ "0": target }));
+  for (let i = 0; i < 5; i++) fake.kv.set("b:t" + i, JSON.stringify({ v: 2, ts: Date.now() - (5 - i) * 1000, items: { "0": target } }));
+  fake.kv.set("b:aaaa-recent", JSON.stringify({ v: 2, ts: Date.now() - 1, items: { "0": target } }));
+  const restore = failPut(1);
+  try {
+    mock.timers.tick(1000);
+    const res = plugin.handle(movieRequest(uniqueTitle(n++)));
+    assert.equal(res.status, 200);
+    const id = res.body.streams[0].ether.id;
+    assert.equal(open(id).status, 200, "the new link opens");
+    // 11 stored, 10 % rounds up to 2, minimum 1: the two oldest go, the rest and the new one stay.
+    assert.equal(batchKeys().length, 11 - 2 + 1);
+    assert.equal(open("aaaa-recent_0").status, 200, "a recently written batch survives");
+    assert.equal(fake.kv.has("b:t4"), true);
+    const goneOld = [0, 1, 2, 3, 4].filter((i) => !fake.kv.has("b:a" + i)).length;
+    assert.equal(goneOld, 2, "old-format batches count as oldest");
+  } finally {
+    restore();
+  }
+});
+
+test("stream links: after an upgrade a failed save never drops more than 10 % of old-format batches", () => {
+  n = 0;
+  const target = { downURL: "x", dlFarm: "f", dlPort: "1", sid: "s", hash: "h", itemId: "i", fn: "f", ext: ".mkv", sig: "g" };
+  for (let i = 0; i < 30; i++) fake.kv.set("b:old" + String(i).padStart(2, "0"), JSON.stringify({ "0": target }));
+  const restore = failPut(1);
+  try {
+    const res = plugin.handle(movieRequest(uniqueTitle(n++)));
+    assert.equal(res.status, 200);
+    assert.equal(batchKeys().length, 30 - 3 + 1, "only ceil(30 / 10) = 3 are dropped, plus the new one");
+  } finally {
+    restore();
+  }
+});

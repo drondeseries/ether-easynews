@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 afterEach(() => mock.timers.reset());
 
-const cacheKeys = () => Array.from(fake.kv.keys()).filter((k) => k.startsWith("sc5:"));
+const cacheKeys = () => Array.from(fake.kv.keys()).filter((k) => k.startsWith("sc6:"));
 function search(i: number): string[] {
   const before = new Set(cacheKeys());
   mock.timers.tick(1000);
@@ -39,9 +39,43 @@ test("search cache: more than 300 distinct searches never leave more than 300 en
 });
 
 test("search cache: a store that is already over the cap is cut back by one search", () => {
-  for (let i = 0; i < 400; i++) fake.kv.set("sc5:" + i.toString(16).padStart(8, "0"), "{}");
+  for (let i = 0; i < 400; i++) fake.kv.set("sc6:" + i.toString(16).padStart(8, "0"), "{}");
   const added = search(0);
   assert.ok(cacheKeys().length <= CAP, `${cacheKeys().length} entries left`);
   assert.equal(added.length, 1);
   assert.ok(fake.kv.has(added[0]), "the entry just written is still stored");
+});
+
+// Entries of the previous cache generation (written by 1.0.10) were never
+// pruned and filled the store.
+test("search cache: orphaned entries of the old prefix are removed, a bounded number per search", () => {
+  const OLD = "sc" + "5:";
+  for (let i = 0; i < 120; i++) fake.kv.set(OLD + i.toString(16).padStart(8, "0"), "{}");
+  const left = () => Array.from(fake.kv.keys()).filter((k) => k.startsWith(OLD)).length;
+  const added = search(0);
+  assert.equal(added.length, 1, "new entry written");
+  assert.ok(left() > 0 && left() < 120, `one search removes some but not all (${left()} left)`);
+  for (let i = 1; i < 5; i++) search(i);
+  assert.equal(left(), 0);
+  assert.equal(cacheKeys().length, 5);
+});
+
+test("search cache: once a pass finds no old entries, later writes stop listing the old prefix", () => {
+  const OLD = "sc" + "5:";
+  search(0);
+  search(1);
+  const kv = (globalThis as any).ether.kv;
+  const orig = kv.list;
+  let oldLists = 0;
+  kv.list = (p: string) => {
+    if (p === OLD) oldLists++;
+    return orig(p);
+  };
+  try {
+    search(2);
+    search(3);
+  } finally {
+    kv.list = orig;
+  }
+  assert.equal(oldLists, 0);
 });

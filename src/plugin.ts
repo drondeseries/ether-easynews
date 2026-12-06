@@ -77,6 +77,11 @@ const NOISE_WORDS = new Set(["remastered", "extended", "uncut", "director", "cut
 
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const IMDB_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// A failed Cinemeta lookup is remembered briefly (separate keys, so a stored
+// success is never replaced) and at most this many are kept.
+const IMDB_MISS_TTL_MS = 2 * 60 * 1000;
+const IMDB_FAULT_MISS_TTL_MS = 30 * 1000;
+const MAX_IMDB_MISS_ENTRIES = 300;
 // Stream links stay openable for the newest MAX_BATCH_ENTRIES searches. Ether
 // searches ahead (next episodes, other titles, other users), so keep plenty.
 const MAX_BATCH_ENTRIES = 200;
@@ -170,10 +175,26 @@ function withoutReleaseYears(text: string, ctx?: YearContext): string {
 }
 
 const QUALITY_RE = /(2160|1440|1080|720|480|360)\s*(p|i)?/i;
-const SEASON_EP_RE = /(?:s(\d{1,2})[\s._-]*e(\d{1,3})|(?<!\d)(\d{1,2})x(\d{1,3})(?!\d)|\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})\b|\bep(?:isode)?[\s._-]*(\d{1,3})\b)/i;
-const RANGE_EP_RE = /\bs(\d{1,2})[\s._-]*e(\d{1,3})[\s._-]*(?:-|to|e)[\s._-]*e?(\d{1,3})\b/i;
-const RANGE_X_RE = /\b(\d{1,2})x(\d{1,3})[\s._-]*(?:-|to)[\s._-]*(\d{1,3})\b/i;
-const TAIL_RE = /\s+(?=(?:s\d{1,2}(?:e\d{1,3})?|e\d{1,3}|\d{3,4}p)(?:\b|$))/i;
+// An episode number ends at a token boundary: not followed by a digit or a
+// letter (so 1080p, 720p, 264 of x264 never read as episodes). In the
+// SxxEyy-style forms another marker may follow directly (S01E01E02).
+const EP_END = "(?![a-z\\d])";
+const EP_END_E = "(?:(?![a-z\\d])|(?=e\\d))";
+// A marker starts at a token boundary: not glued to a letter or digit, and an
+// NxM marker is not the tail of a decimal such as the audio tag DD5.1x264.
+const SE_START = "(?<![a-z\\d])";
+const X_START = "(?<![a-z\\d])(?<!\\d\\.)";
+const SEASON_EP_RE = new RegExp(
+  SE_START + "s(\\d{1,2})[\\s._-]*e(\\d{1,4})" + EP_END_E +
+  "|" + X_START + "(\\d{1,2})x(\\d{1,4})" + EP_END +
+  "|\\b(?:season|seizoen|saison|staffel|temporada|series)[\\s._-]*(\\d{1,2})\\b" +
+  "|\\bep(?:isode)?[\\s._-]*(\\d{1,4})" + EP_END, "i");
+const RANGE_EP_RE = new RegExp(SE_START + "s(\\d{1,2})[\\s._-]*e(\\d{1,4})[\\s._-]*(?:-|to|e)[\\s._-]*e?(\\d{1,4})" + EP_END, "i");
+const RANGE_X_RE = new RegExp(X_START + "(\\d{1,2})x(\\d{1,4})[\\s._-]*(?:-|to)[\\s._-]*(\\d{1,4})" + EP_END, "i");
+const MULTI_EP_RE = new RegExp(SE_START + "s(\\d{1,2})[\\s._-]*(e\\d{1,4}(?:[\\s._-]*-?[\\s._-]*e\\d{1,4})+)" + EP_END, "i");
+const SEASON_WORD_EP_RE = new RegExp("\\b(?:season|seizoen|saison|staffel|temporada|series)[\\s._-]*(\\d{1,2})[\\s._-]*(?:episode|ep)[\\s._-]*(\\d{1,4})" + EP_END, "i");
+const STD_EP_RE = new RegExp(SE_START + "s(\\d{1,2})[\\s._-]*e(\\d{1,4})" + EP_END_E, "i");
+const TAIL_RE = /\s+(?=(?:s\d{1,2}(?:e\d{1,4})?|e\d{1,4}|\d{3,4}p)(?:\b|$))/i;
 
 const LANG_GROUPS: Array<[string, string, string[]]> = [
   ["nor", "no", ["no", "nb", "nn", "nob", "nno", "nor"]],
@@ -680,15 +701,36 @@ function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): 
     // Ignore cache errors.
   }
 
+  try {
+    const missRaw = ether.kv.get("imdbmiss:" + imdbId);
+    if (missRaw) {
+      const miss = JSON.parse(missRaw);
+      if (Date.now() - Number(miss?.ts || 0) < Number(miss?.ttl || IMDB_MISS_TTL_MS)) return null;
+    }
+  } catch {
+    // Ignore cache errors.
+  }
+
   const types = mediaType === "movie" ? ["movie", "series"] : ["series", "movie"];
+  // Only a definite "not found" for every type is remembered for the full
+  // lifetime; a fault, timeout or unreadable answer is remembered briefly.
+  let definite = true;
   for (const t of types) {
+    let resp: { status: number; body?: string };
     try {
-      const resp = ether.http.fetch({
+      resp = ether.http.fetch({
         method: "GET",
         url: `https://v3-cinemeta.strem.io/meta/${t}/${encodeURIComponent(imdbId)}.json`,
         timeoutMs: 3000,
         headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
       });
+    } catch {
+      // Cinemeta did not answer (timeout or network error): do not spend
+      // another timeout on the other type.
+      definite = false;
+      break;
+    }
+    try {
       if (resp.status === 200 && resp.body) {
         const doc = JSON.parse(resp.body);
         const meta = doc?.meta;
@@ -703,12 +745,44 @@ function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): 
           }
           return { title: name, year };
         }
+      } else if (resp.status !== 404 && !(resp.status === 200 && resp.body)) {
+        // Other statuses and an empty 200 do not say "not found".
+        definite = false;
       }
     } catch {
-      // Try next type.
+      // Unreadable body: the other type may still answer.
+      definite = false;
     }
   }
+  writeImdbMiss(imdbId, definite ? IMDB_MISS_TTL_MS : IMDB_FAULT_MISS_TTL_MS);
   return null;
+}
+
+function writeImdbMiss(imdbId: string, ttlMs: number): void {
+  try {
+    const keys = ether.kv.list("imdbmiss:");
+    if (Array.isArray(keys) && keys.length >= MAX_IMDB_MISS_ENTRIES) {
+      // Drop expired misses first, then random ones; they live 2 minutes.
+      const live: string[] = [];
+      for (const k of keys) {
+        let expired = false;
+        try {
+          const e = JSON.parse(ether.kv.get(k) || "{}");
+          expired = Date.now() - Number(e?.ts || 0) >= Number(e?.ttl || IMDB_MISS_TTL_MS);
+        } catch {
+          expired = true;
+        }
+        if (expired) ether.kv.delete(k);
+        else live.push(k);
+      }
+      while (live.length >= MAX_IMDB_MISS_ENTRIES) {
+        ether.kv.delete(live.splice(Math.floor(Math.random() * live.length), 1)[0]);
+      }
+    }
+    ether.kv.put("imdbmiss:" + imdbId, JSON.stringify({ miss: true, ts: Date.now(), ttl: ttlMs }));
+  } catch {
+    // Non-fatal.
+  }
 }
 
 function parseStreamRequest(req: Request): ParsedRequest | null {
@@ -961,13 +1035,14 @@ function parseEasynewsJson(rawBody: string): SearchPayload {
   return { downURL, dlFarm, dlPort, sid, numPages, rows };
 }
 
-function searchCacheKey(query: string, settings: EasynewsSettings, page = 1): string {
-  return "sc5:" + fnv1aHex([
+function searchCacheKey(query: string, settings: EasynewsSettings, page: number, perPage: number): string {
+  return "sc6:" + fnv1aHex([
     query.toLowerCase(),
     "3.0",
     settings.advancedSearch ? "1" : "0",
     settings.sortOrder,
     String(page),
+    String(perPage),
   ].join("|"));
 }
 
@@ -991,9 +1066,47 @@ function readCachedSearch(key: string): SearchPayload | null {
 // play answered "Stream link expired". Keep at most this many cached searches.
 const MAX_SEARCH_CACHE_ENTRIES = 300;
 
-function pruneSearchCache(keep: string): void {
+// Entries of the previous cache generation. Nothing reads them any more; they
+// are removed a few at a time so a press never stalls on a big cleanup.
+const OLD_SEARCH_CACHE_PREFIX = "sc" + "5:";
+const OLD_CACHE_DELETES_PER_CALL = 50;
+
+// Remembered in the KV once a pass finds none, so later writes skip the list.
+const OLD_CACHE_DONE_KEY = "meta:oldcache-done";
+
+function dropOldSearchCache(): void {
   try {
-    const keys = ether.kv.list("sc5:");
+    if (ether.kv.get(OLD_CACHE_DONE_KEY)) return;
+  } catch {
+    // Non-fatal: look anyway.
+  }
+  try {
+    const old = ether.kv.list(OLD_SEARCH_CACHE_PREFIX);
+    if (!Array.isArray(old)) return;
+    if (old.length === 0) {
+      try {
+        ether.kv.put(OLD_CACHE_DONE_KEY, "1");
+      } catch {
+        // Ignore: the next write looks again.
+      }
+      return;
+    }
+    for (const k of old.slice(0, OLD_CACHE_DELETES_PER_CALL)) {
+      try {
+        ether.kv.delete(k);
+      } catch {
+        // Ignore.
+      }
+    }
+  } catch {
+    // Non-fatal.
+  }
+}
+
+function pruneSearchCache(keep: string): void {
+  dropOldSearchCache();
+  try {
+    const keys = ether.kv.list("sc6:");
     if (!Array.isArray(keys) || keys.length < MAX_SEARCH_CACHE_ENTRIES) return;
     // Keys are hashes of the query, so their order says nothing about age.
     // Entries live only minutes, so dropping random ones costs at most a
@@ -1013,6 +1126,9 @@ function pruneSearchCache(keep: string): void {
 }
 
 function writeCachedSearch(key: string, payload: SearchPayload): void {
+  // Store all rows or none: a cut copy would make a repeat press see fewer
+  // rows than the first one. 250 is the largest page size requested.
+  if (payload.rows.length > 250) return;
   pruneSearchCache(key);
   try {
     const slim: SearchPayload = {
@@ -1021,7 +1137,7 @@ function writeCachedSearch(key: string, payload: SearchPayload): void {
       dlPort: payload.dlPort,
       sid: payload.sid,
       numPages: payload.numPages,
-      rows: payload.rows.slice(0, 150),
+      rows: payload.rows,
       ts: Date.now(),
     };
     ether.kv.put(key, JSON.stringify(slim));
@@ -1058,7 +1174,7 @@ function fetchEasynewsQueries(
   const toFetch: Array<{ query: string; key: string; url: string }> = [];
 
   for (const query of queries) {
-    const key = searchCacheKey(query, settings, 1);
+    const key = searchCacheKey(query, settings, 1, perPage);
     const cached = bypassCache ? null : readCachedSearch(key);
     if (cached) {
       out.push({ query, payload: cached });
@@ -1136,11 +1252,13 @@ function fetchEasynewsQueries(
 
   if (settings.maxPages > 1 && out.length > 0) {
     const extraReqs: Array<{ query: string; key: string; url: string }> = [];
-    for (const item of out) {
+    // Iterate a copy: cached extra pages are pushed onto `out` below and must
+    // not be expanded again (that looped forever for maxPages > 1).
+    for (const item of out.slice()) {
       if (item.payload.rows.length === 0 || item.payload.numPages <= 1) continue;
       const wanted = Math.min(settings.maxPages, item.payload.numPages);
       for (let p = 2; p <= wanted; p++) {
-        const key = searchCacheKey(item.query, settings, p);
+        const key = searchCacheKey(item.query, settings, p, perPage);
         const cached = bypassCache ? null : readCachedSearch(key);
         if (cached) {
           out.push({ query: item.query, payload: cached });
@@ -1256,12 +1374,31 @@ function extractReleaseMarkers(text: string, qualityHint = "", ctx?: YearContext
   const info: ReleaseMarkers = {};
   if (!text) return info;
 
-  const rm = RANGE_EP_RE.exec(text) || RANGE_X_RE.exec(text);
+  // S01E01E02E03, S01E01-E02: a dash fills the span, otherwise the listed
+  // episodes are taken as they stand. They must increase and span at most 24.
+  const mm = MULTI_EP_RE.exec(text);
+  if (mm) {
+    const eps = mm[2].split(/e/i).filter(Boolean).map((v) => Number(v.replace(/\D/g, "")));
+    const first = eps[0];
+    const last = eps[eps.length - 1];
+    const increasing = eps.every((v, i) => i === 0 || v > eps[i - 1]);
+    // E01-E020 mixes padding widths: more likely a stray digit than a range.
+    const digits = mm[2].split(/e/i).filter(Boolean).map((v) => v.replace(/\D/g, ""));
+    const mixedPad = digits.some((d) => d.length > 1 && d[0] === "0" && digits.some((o) => o.length < d.length));
+    if (increasing && !mixedPad && last - first <= 24) {
+      info.season = Number(mm[1]);
+      info.episode = first;
+      info.episodes = /-/.test(mm[2]) ? Array.from({ length: last - first + 1 }, (_, i) => first + i) : eps;
+    }
+  }
+
+  const rm = info.season === undefined ? RANGE_EP_RE.exec(text) || RANGE_X_RE.exec(text) : null;
   if (rm) {
     const season = Number(rm[1]);
     const start = Number(rm[2]);
     const end = Number(rm[3]);
-    if (start < end && end - start <= 24) {
+    const padMixed = [rm[2], rm[3]].some((d) => d.length > 1 && d[0] === "0" && [rm[2], rm[3]].some((o) => o.length < d.length));
+    if (start < end && !padMixed && end - start <= 24) {
       info.season = season;
       info.episode = start;
       info.episodes = [];
@@ -1270,8 +1407,17 @@ function extractReleaseMarkers(text: string, qualityHint = "", ctx?: YearContext
   }
 
   if (info.season === undefined) {
-    const sm = SEASON_EP_RE.exec(text);
-    if (sm) {
+    // The standard SxxEyy form wins over the spelled-out one when a name has both.
+    const std = STD_EP_RE.exec(text);
+    const sw = std ? null : SEASON_WORD_EP_RE.exec(text);
+    const sm = std || sw ? null : SEASON_EP_RE.exec(text);
+    if (std) {
+      info.season = Number(std[1]);
+      info.episode = Number(std[2]);
+    } else if (sw) {
+      info.season = Number(sw[1]);
+      info.episode = Number(sw[2]);
+    } else if (sm) {
       const sStr = sm[1] || sm[3] || sm[5];
       const eStr = sm[2] || sm[4] || sm[6];
       if (sStr) info.season = Number(sStr);
@@ -1336,7 +1482,7 @@ function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: Y
   const sTitle = sanitizeTitle(title);
   // Match complete episode markers before the season-only fallback, so S01E01
   // is never treated as a bare S01 marker when extracting the series title.
-  const sePat = /\bs\d+\s*e\s*\d+\b|\b\d{1,2}\s*x\s*\d{1,3}\b|\bseason\s*\d+|\bep(?:isode)?\s*\d+|\bs\d+\b/i;
+  const sePat = /\bs\d+\s*e\s*\d+(?:\s*e\s*\d+)*\b|(?<!\d\.)\b\d{1,2}\s*x\s*\d{1,4}\b|\bseason\s*\d+|\bep(?:isode)?\s*\d+|\bs\d+\b/i;
   const mainQuery = sQuery.split(sePat)[0].trim();
 
   if (strict) {
@@ -1387,7 +1533,12 @@ function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: Y
 
   const seLoose = sePat.exec(sQuery);
   if (seLoose) {
-    if (!sTitle.includes(seLoose[0].toLowerCase())) return false;
+    const qm = extractReleaseMarkers(seLoose[0]);
+    if (qm.season !== undefined && qm.episode !== undefined) {
+      const tm = extractReleaseMarkers(title);
+      if (tm.season !== qm.season) return false;
+      if (tm.episode !== qm.episode && !(tm.episodes && tm.episodes.includes(qm.episode))) return false;
+    } else if (!sTitle.includes(seLoose[0].toLowerCase())) return false;
     const nameWords = sQuery.replace(sePat, " ").split(/\s+/).filter((w) => w.length > 2);
     if (nameWords.length === 0) return true;
     const matched = nameWords.filter((w) => sTitle.includes(w)).length;
@@ -1572,6 +1723,17 @@ function filterAndMapPayloads(
 
   const found = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
 
+  const subsetTokens = new Set(queryTokens);
+  let episodeTokensRemoved = false;
+  if (queryMeta.season !== undefined && queryMeta.episode !== undefined) {
+    for (const t of queryTokens) {
+      if (/^s\d{1,2}e\d{1,4}$/.test(t)) {
+        subsetTokens.delete(t);
+        episodeTokensRemoved = true;
+      }
+    }
+  }
+
   for (const payload of payloads) {
     for (const row of payload.rows) {
       const extLower = row.ext.startsWith(".") ? row.ext.toLowerCase() : "." + row.ext.toLowerCase();
@@ -1632,7 +1794,14 @@ function filterAndMapPayloads(
 
       if (queryTokens.size > 0) {
         const titleToks = new Set(tokenize(title));
-        if (!isTokenSubset(queryTokens, titleToks)) continue;
+        if (!isTokenSubset(episodeTokensRemoved ? subsetTokens : queryTokens, titleToks)) continue;
+        if (episodeTokensRemoved) {
+          // The literal sNNeNN token is replaced by parsed markers, so other
+          // spellings (S01E01E02, 1x03, S01.E03) match, but only the same season
+          // and an episode the title really lists.
+          if (titleMeta.season !== queryMeta.season || titleMeta.episode === undefined) continue;
+          if (titleMeta.episode !== queryMeta.episode && !(titleMeta.episodes && titleMeta.episodes.includes(queryMeta.episode!))) continue;
+        }
       }
 
       if (wantSubs && wantSubs.size > 0) {
@@ -1701,7 +1870,7 @@ function newBatchKey(rawQuery: string): string {
   return now.toString(36) + fnv1aHex(`${rawQuery}|${now}`);
 }
 
-function storeBatchTargets(batchKey: string, items: MappedCandidate[]): void {
+function storeBatchTargets(batchKey: string, items: MappedCandidate[]): boolean {
   const map: Record<string, OpenTarget> = {};
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
@@ -1717,6 +1886,9 @@ function storeBatchTargets(batchKey: string, items: MappedCandidate[]): void {
       sig: it.sig,
     };
   }
+  // v2 entries carry the time they were saved; entries from before have no
+  // "v" or "ts" and are still read by handleOpen.
+  const value = JSON.stringify({ v: 2, ts: Date.now(), items: map });
   try {
     const keys = ether.kv.list("b:");
     if (Array.isArray(keys) && keys.length >= MAX_BATCH_ENTRIES) {
@@ -1730,9 +1902,43 @@ function storeBatchTargets(batchKey: string, items: MappedCandidate[]): void {
         }
       }
     }
-    ether.kv.put("b:" + batchKey, JSON.stringify(map));
   } catch {
     // Non-fatal.
+  }
+  try {
+    ether.kv.put("b:" + batchKey, value);
+    return true;
+  } catch {
+    // Free room by dropping the oldest ~10 % of the stored batches (at least
+    // one, never the one being written), then retry once.
+  }
+  try {
+    const keys = ether.kv.list("b:");
+    if (Array.isArray(keys)) {
+      const aged = keys
+        .filter((k) => k !== "b:" + batchKey)
+        .map((k) => {
+          let ts = 0;
+          try {
+            ts = Number(JSON.parse(ether.kv.get(k) || "{}")?.ts) || 0;
+          } catch {
+            // Unreadable counts as oldest.
+          }
+          return { k, ts };
+        })
+        .sort((x, y) => x.ts - y.ts || (x.k < y.k ? -1 : x.k > y.k ? 1 : 0));
+      for (const { k } of aged.slice(0, Math.max(1, Math.ceil(keys.length / 10)))) {
+        try {
+          ether.kv.delete(k);
+        } catch {
+          // Ignore.
+        }
+      }
+    }
+    ether.kv.put("b:" + batchKey, value);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -2090,8 +2296,10 @@ function handleOpen(req: Request) {
   try {
     const raw = ether.kv.get("b:" + batchKey);
     if (raw) {
-      const map = JSON.parse(raw) as Record<string, OpenTarget>;
-      target = map[itemKey] || null;
+      const parsed = JSON.parse(raw) as Record<string, any>;
+      // v2 entries are { v, ts, items }; older ones are the item map itself.
+      const map = parsed && parsed.v === 2 && parsed.items ? (parsed.items as Record<string, OpenTarget>) : (parsed as Record<string, OpenTarget>);
+      target = /^\d{1,4}$/.test(itemKey) && Object.hasOwn(map, itemKey) ? map[itemKey] || null : null;
     }
   } catch {
     target = null;
@@ -2243,7 +2451,12 @@ function handleStream(req: Request) {
   if (capped.length === 0) return { status: 200, body: { streams: [] } };
 
   const batchKey = newBatchKey(rawQuery);
-  storeBatchTargets(batchKey, capped);
+  if (!storeBatchTargets(batchKey, capped)) {
+    return {
+      status: 503,
+      body: { error: { code: "upstream_unavailable", message: "Could not save stream links; try again.", retryAfterSeconds: 5 } },
+    };
+  }
 
   const streams = capped.map((c, idx) => {
     const compactTitle = [c.quality, formatBytes(c.size)].filter(Boolean).join(" · ") || c.title;
