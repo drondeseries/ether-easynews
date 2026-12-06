@@ -1751,7 +1751,7 @@ function newBatchKey(rawQuery: string): string {
   return now.toString(36) + fnv1aHex(`${rawQuery}|${now}`);
 }
 
-function storeBatchTargets(batchKey: string, items: MappedCandidate[]): void {
+function storeBatchTargets(batchKey: string, items: MappedCandidate[]): boolean {
   const map: Record<string, OpenTarget> = {};
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
@@ -1767,6 +1767,9 @@ function storeBatchTargets(batchKey: string, items: MappedCandidate[]): void {
       sig: it.sig,
     };
   }
+  // v2 entries carry the time they were saved; entries from before have no
+  // "v" or "ts" and are still read by handleOpen.
+  const value = JSON.stringify({ v: 2, ts: Date.now(), items: map });
   try {
     const keys = ether.kv.list("b:");
     if (Array.isArray(keys) && keys.length >= MAX_BATCH_ENTRIES) {
@@ -1780,9 +1783,32 @@ function storeBatchTargets(batchKey: string, items: MappedCandidate[]): void {
         }
       }
     }
-    ether.kv.put("b:" + batchKey, JSON.stringify(map));
   } catch {
     // Non-fatal.
+  }
+  try {
+    ether.kv.put("b:" + batchKey, value);
+    return true;
+  } catch {
+    // Free room by dropping the oldest half of the stored batches, then retry once.
+  }
+  try {
+    const keys = ether.kv.list("b:");
+    if (Array.isArray(keys)) {
+      for (const k of keys.slice(0, Math.ceil(keys.length / 2))) {
+        if (k !== "b:" + batchKey) {
+          try {
+            ether.kv.delete(k);
+          } catch {
+            // Ignore.
+          }
+        }
+      }
+    }
+    ether.kv.put("b:" + batchKey, value);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -2140,8 +2166,10 @@ function handleOpen(req: Request) {
   try {
     const raw = ether.kv.get("b:" + batchKey);
     if (raw) {
-      const map = JSON.parse(raw) as Record<string, OpenTarget>;
-      target = map[itemKey] || null;
+      const parsed = JSON.parse(raw) as Record<string, any>;
+      // v2 entries are { v, ts, items }; older ones are the item map itself.
+      const map = parsed && parsed.v === 2 && parsed.items ? (parsed.items as Record<string, OpenTarget>) : (parsed as Record<string, OpenTarget>);
+      target = /^\d{1,4}$/.test(itemKey) && Object.hasOwn(map, itemKey) ? map[itemKey] || null : null;
     }
   } catch {
     target = null;
@@ -2293,7 +2321,12 @@ function handleStream(req: Request) {
   if (capped.length === 0) return { status: 200, body: { streams: [] } };
 
   const batchKey = newBatchKey(rawQuery);
-  storeBatchTargets(batchKey, capped);
+  if (!storeBatchTargets(batchKey, capped)) {
+    return {
+      status: 503,
+      body: { error: { code: "upstream_unavailable", message: "Could not save stream links; try again.", retryAfterSeconds: 5 } },
+    };
+  }
 
   const streams = capped.map((c, idx) => {
     const compactTitle = [c.quality, formatBytes(c.size)].filter(Boolean).join(" · ") || c.title;
