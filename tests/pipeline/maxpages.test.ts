@@ -1,5 +1,4 @@
-// maxPages above 1 fetches extra result pages; a repeat press reads them from
-// the search cache. Also covers the cache key (page size) and cached row count.
+// One request per query, the search cache key (page size) and cached row count.
 import { test, mock, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeEther } from "../helpers/fake-ether.ts";
@@ -40,47 +39,26 @@ function guarded<T>(f: () => T): T {
   } finally { kv.get = get; }
 }
 
-function setup(maxPages: number, numPages: number, route?: Route) {
+function setup(numPages: number, route?: Route) {
   fake = installFakeEther({
-    settings: { maxPages },
+    settings: {},
     route: route || ((r) => isSearch(r) ? { status: 200, body: body(["Blue.Harbor.2015.1080p.WEB.x264"], { numPages }) } : undefined),
   });
   fake.reset();
 }
 const searches = () => fake.requests.filter((r) => isSearch(r)).length;
 
-test("maxPages 2: second press with pages 1 and 2 cached answers and makes no search request", () => {
-  setup(2, 3);
-  const a = guarded(() => plugin.handle(mv("Blue Harbor", "2015")));
-  assert.equal(a.status, 200);
-  assert.equal(searches(), 2, "page 1 and page 2: " + fake.requests.map((r) => r.url));
-  const before = searches();
-  const b = guarded(() => plugin.handle(mv("Blue Harbor", "2015")));
-  assert.equal(b.status, 200);
-  assert.ok(b.body.streams.length > 0);
-  assert.equal(searches(), before, "no new search request");
-});
-
-test("maxPages 3 with numPages 3: first press fetches pages 2 and 3, second press uses cache only", () => {
-  setup(3, 3);
-  guarded(() => plugin.handle(mv("Blue Harbor", "2015")));
-  const pages = fake.requests.filter((r) => isSearch(r)).map((r) => pageOf(r.url)).sort();
-  assert.deepEqual(pages, [1, 2, 3]);
-  const before = searches();
-  const b = guarded(() => plugin.handle(mv("Blue Harbor", "2015")));
-  assert.equal(b.status, 200);
-  assert.equal(searches(), before);
-});
-
-test("maxPages 1 unchanged: one request per query", () => {
-  setup(1, 3);
+test("one request per query, stored under an unchanged cache key", () => {
+  setup(3);
   guarded(() => plugin.handle(mv("Blue Harbor", "2015")));
   const pages = fake.requests.filter((r) => isSearch(r)).map((r) => pageOf(r.url));
   assert.deepEqual(pages, [1]);
+  // Pinned before the page-count setting was removed: entries cached by earlier builds stay valid.
+  assert.deepEqual(Array.from(fake.kv.keys()).filter((k) => k.startsWith("sc6:")), ["sc6:1b86a181"]);
 });
 
 test("cache key differs by page size: a 25-row test search does not satisfy a later 250-row search", () => {
-  setup(1, 1, (r) => isSearch(r) ? { status: 200, body: body(["Blue.Harbor.2015.1080p.WEB.x264"]) } : r.url.includes("/2.0/") ? { status: 200, body: "{}" } : undefined);
+  setup(1, (r) => isSearch(r) ? { status: 200, body: body(["Blue.Harbor.2015.1080p.WEB.x264"]) } : r.url.includes("/2.0/") ? { status: 200, body: "{}" } : undefined);
   fake.settings.username = fake.settings.username || "u";
   assert.equal(plugin.handle({ method: "GET", path: "/ether/test" }).status, 200);
   const afterTest = searches();
@@ -98,7 +76,7 @@ test("cache key differs by page size: a 25-row test search does not satisfy a la
 
 test("cached 200-row search keeps row 180", () => {
   const names = Array.from({ length: 200 }, (_, i) => i === 180 ? "Blue.Harbor.2015.1080p.WEB.x264" : `Other.Thing${i}.2015.1080p`);
-  setup(1, 1, (r) => isSearch(r) ? { status: 200, body: body(names) } : undefined);
+  setup(1, (r) => isSearch(r) ? { status: 200, body: body(names) } : undefined);
   const a = plugin.handle(mv("Blue Harbor", "2015")).body.streams?.length;
   assert.ok(a > 0, "first press finds row 180");
   const before = searches();

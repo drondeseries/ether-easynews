@@ -152,7 +152,7 @@ function strictSeries(names: string[], query: string, year?: number, countries?:
     posted: 1700000000, durRaw: 6000, fullres: "", passwd: false, virus: false, ftype: "VIDEO", alangs: [], slangs: [],
     vcodec: "", acodec: "", bps: 0,
   });
-  const payload = { downURL: "https://dl.example.invalid", dlFarm: "f", dlPort: "443", sid: "s", numPages: 1, rows: names.map(row) };
+  const payload = { downURL: "https://dl.example.invalid", dlFarm: "f", dlPort: "443", sid: "s", rows: names.map(row) };
   const settings = I.normalizeSettings({ username: "u", strictMatch: true });
   const meta = I.extractReleaseMarkers(query);
   const ctx = I.yearContextFromTitle("The Office", year);

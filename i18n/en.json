@@ -30,8 +30,6 @@
   "filters_label": "Active filters",
   "ignore_season_packs_hint": "Ignore season-only TV searches without an episode number since Easynews rarely carries season packs.",
   "ignore_season_packs_label": "Skip season-pack lookups",
-  "max_pages_hint": "Number of Easynews result pages to fetch for broad queries (1 to 3).",
-  "max_pages_label": "Maximum result pages",
   "max_results_hint": "Upper limit on streams returned per movie or episode lookup (1 to 100).",
   "max_results_label": "Maximum streams per lookup",
   "min_duration_hint": "Discard clips shorter than this duration in seconds to skip samples.",

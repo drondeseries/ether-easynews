@@ -148,13 +148,6 @@
       "label": "$t:exclude_regex_label"
     },
     {
-      "default": 1,
-      "hint": "$t:max_pages_hint",
-      "key": "maxPages",
-      "kind": "number",
-      "label": "$t:max_pages_label"
-    },
-    {
       "default": 25,
       "hint": "$t:max_results_hint",
       "key": "maxResults",

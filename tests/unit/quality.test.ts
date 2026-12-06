@@ -58,7 +58,7 @@ function row(fn: string, over: Record<string, unknown> = {}) {
 }
 const settings = (over: Record<string, unknown> = {}) => I.normalizeSettings({ username: "u", strictMatch: false, ...over });
 function filter(names: string[], query: string, over: Record<string, unknown> = {}) {
-  const payload = { downURL: "https://dl.example.invalid", dlFarm: "f", dlPort: "443", sid: "s", numPages: 1, rows: names.map((n) => row(n)) };
+  const payload = { downURL: "https://dl.example.invalid", dlFarm: "f", dlPort: "443", sid: "s", rows: names.map((n) => row(n)) };
   const tokens = new Set<string>(I.tokenize(query));
   return I.filterAndMapPayloads([payload], settings(over), {}, tokens, query).map((c: any) => c.fn);
 }
@@ -89,7 +89,7 @@ test("trash rejection can be turned off", () => {
 // S9 / N3: passworded posts are dropped unless the user opts in.
 test("passworded posts: dropped by default, kept when allowPassworded is true", () => {
   const run = (over: Record<string, unknown>) => {
-    const payload = { downURL: "https://dl.example.invalid", dlFarm: "f", dlPort: "443", sid: "s", numPages: 1, rows: [row("Blue.Harbor.2015.1080p", { passwd: true })] };
+    const payload = { downURL: "https://dl.example.invalid", dlFarm: "f", dlPort: "443", sid: "s", rows: [row("Blue.Harbor.2015.1080p", { passwd: true })] };
     const query = "Blue Harbor";
     return I.filterAndMapPayloads([payload], settings(over), {}, new Set<string>(I.tokenize(query)), query).map((c: any) => c.fn);
   };

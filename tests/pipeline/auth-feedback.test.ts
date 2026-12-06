@@ -113,7 +113,7 @@ test("auth: a password-only change clears it", () => {
 test("auth: saving settings that fail validation keeps it", () => {
   mode = "401";
   press();
-  plugin.handle({ method: "POST", path: "/ether/configure", body: { maxPages: 9 } });
+  plugin.handle({ method: "POST", path: "/ether/configure", body: { minSizeMb: -1 } });
   assert.equal(health().status, "attention");
 });
 

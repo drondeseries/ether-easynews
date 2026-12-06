@@ -28,7 +28,6 @@ type EasynewsSettings = {
   requireSubs: string;
   queryReplace: string;
   excludeRegex: string;
-  maxPages: number;
   maxResults: number;
 };
 
@@ -51,7 +50,6 @@ const DEFAULT_SETTINGS: EasynewsSettings = {
   requireSubs: "",
   queryReplace: "",
   excludeRegex: "",
-  maxPages: 1,
   maxResults: 25,
 };
 
@@ -110,7 +108,6 @@ const MAX_IMDB_MISS_ENTRIES = 300;
 // searches ahead (next episodes, other titles, other users), so keep plenty.
 const MAX_BATCH_ENTRIES = 200;
 const MAX_FALLBACK_QUERIES = 6;
-const MAX_EXTRA_PAGE_FETCHES = 4;
 
 const TRASH_REJECTION_RE = /\b(?:cam|camrip|hdcam|hd-cam|telesync|telecine|tc|ts|hdts|hd-ts|scr|screener|dvdscr|dvdscreener|bdscr|3d|sbs|ou|h-sbs|h-ou|half-sbs|half-ou|hsbs|hou|halfsbs|halfou|hc|korsub|korean(?:[._\s])*sub)\b/i;
 const TRASH_REJECTION_GLOBAL_RE = new RegExp(TRASH_REJECTION_RE.source, "gi");
@@ -359,7 +356,6 @@ function normalizeSettings(raw: Record<string, unknown>): EasynewsSettings {
     requireSubs: str(raw.requireSubs, DEFAULT_SETTINGS.requireSubs),
     queryReplace: typeof raw.queryReplace === "string" ? raw.queryReplace : DEFAULT_SETTINGS.queryReplace,
     excludeRegex: str(raw.excludeRegex, DEFAULT_SETTINGS.excludeRegex),
-    maxPages: num(raw.maxPages, DEFAULT_SETTINGS.maxPages, 1, 3),
     maxResults: num(raw.maxResults, DEFAULT_SETTINGS.maxResults, 1, 100),
   };
 }
@@ -910,19 +906,18 @@ type SearchPayload = {
   dlFarm: string;
   dlPort: string;
   sid: string;
-  numPages: number;
   rows: SlimRow[];
   ts?: number;
 };
 
-function buildSearchUrl(query: string, settings: EasynewsSettings, perPage: number, fileType?: string, page = 1): string {
+function buildSearchUrl(query: string, settings: EasynewsSettings, perPage: number, fileType?: string): string {
   const s1 = "relevance";
   const s2 = settings.sortOrder === "size" ? "dsize" : settings.sortOrder === "newest" ? "dtime" : "";
 
   const params: Array<[string, string]> = [
     ["fly", "2"],
     ["sb", "1"],
-    ["pno", String(page)],
+    ["pno", "1"],
     ["pby", String(perPage)],
     ["u", "1"],
     ["chxu", "1"],
@@ -977,7 +972,7 @@ function toStringArray(v: unknown): string[] {
 function parseEasynewsJson(rawBody: string): SearchPayload {
   const trimmed = (rawBody || "").trimStart();
   if (!trimmed) {
-    return { downURL: "", dlFarm: "", dlPort: "", sid: "", numPages: 1, rows: [] };
+    return { downURL: "", dlFarm: "", dlPort: "", sid: "", rows: [] };
   }
   if (trimmed.startsWith("<")) {
     throw { code: "auth", message: "Easynews returned an HTML page instead of search JSON. Verify your credentials." };
@@ -991,8 +986,6 @@ function parseEasynewsJson(rawBody: string): SearchPayload {
   const dlFarm = doc?.dlFarm != null ? String(doc.dlFarm).trim() : "";
   const dlPort = doc?.dlPort != null ? String(doc.dlPort).trim() : "";
   const sid = doc?.sid != null ? String(doc.sid).trim() : "";
-  const numPagesRaw = Number(doc?.numPages || 1);
-  const numPages = Number.isFinite(numPagesRaw) && numPagesRaw >= 1 ? Math.floor(numPagesRaw) : 1;
 
   const rows: SlimRow[] = [];
   for (const it of rawRows) {
@@ -1068,16 +1061,16 @@ function parseEasynewsJson(rawBody: string): SearchPayload {
       });
     }
   }
-  return { downURL, dlFarm, dlPort, sid, numPages, rows };
+  return { downURL, dlFarm, dlPort, sid, rows };
 }
 
-function searchCacheKey(query: string, settings: EasynewsSettings, page: number, perPage: number): string {
+function searchCacheKey(query: string, settings: EasynewsSettings, perPage: number): string {
   return "sc6:" + fnv1aHex([
     query.toLowerCase(),
     "3.0",
     settings.advancedSearch ? "1" : "0",
     settings.sortOrder,
-    String(page),
+    "1", // page number; unchanged so cached entries stay valid
     String(perPage),
   ].join("|"));
 }
@@ -1172,7 +1165,6 @@ function writeCachedSearch(key: string, payload: SearchPayload): void {
       dlFarm: payload.dlFarm,
       dlPort: payload.dlPort,
       sid: payload.sid,
-      numPages: payload.numPages,
       rows: payload.rows,
       ts: Date.now(),
     };
@@ -1254,12 +1246,12 @@ function fetchEasynewsQueries(
   const toFetch: Array<{ query: string; key: string; url: string }> = [];
 
   for (const query of queries) {
-    const key = searchCacheKey(query, settings, 1, perPage);
+    const key = searchCacheKey(query, settings, perPage);
     const cached = bypassCache ? null : readCachedSearch(key);
     if (cached) {
       out.push({ query, payload: cached });
     } else {
-      toFetch.push({ query, key, url: buildSearchUrl(query, settings, perPage, "VIDEO", 1) });
+      toFetch.push({ query, key, url: buildSearchUrl(query, settings, perPage, "VIDEO") });
     }
   }
 
@@ -1331,49 +1323,6 @@ function fetchEasynewsQueries(
       // Match the single-request path: when every request failed, report the
       // outage instead of an empty result.
       if (failed) throw { status: 502, code: "upstream_unavailable", message: "Easynews search failed." };
-    }
-  }
-
-  if (settings.maxPages > 1 && out.length > 0) {
-    const extraReqs: Array<{ query: string; key: string; url: string }> = [];
-    // Iterate a copy: cached extra pages are pushed onto `out` below and must
-    // not be expanded again (that looped forever for maxPages > 1).
-    for (const item of out.slice()) {
-      if (item.payload.rows.length === 0 || item.payload.numPages <= 1) continue;
-      const wanted = Math.min(settings.maxPages, item.payload.numPages);
-      for (let p = 2; p <= wanted; p++) {
-        const key = searchCacheKey(item.query, settings, p, perPage);
-        const cached = bypassCache ? null : readCachedSearch(key);
-        if (cached) {
-          out.push({ query: item.query, payload: cached });
-        } else if (extraReqs.length < MAX_EXTRA_PAGE_FETCHES) {
-          extraReqs.push({ query: item.query, key, url: buildSearchUrl(item.query, settings, perPage, "VIDEO", p) });
-        }
-      }
-    }
-    if (extraReqs.length > 0 && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {
-      const pageTimeout = Math.max(1500, Math.min(timeoutMs, callBudgetTimeoutMs(6000)));
-      let batch: Array<FetchManyEntry | undefined> = [];
-      try {
-        batch = ether.http.fetchMany(
-          extraReqs.map((r) => ({ method: "GET", url: r.url, headers, timeoutMs: pageTimeout })),
-          { concurrency: Math.min(4, extraReqs.length) },
-        );
-      } catch {
-        // Extra pages are optional: keep the first pages' results.
-      }
-      for (let i = 0; i < batch.length; i++) {
-        const resp = fanoutResponse(batch[i]);
-        if (resp && resp.status >= 200 && resp.status < 300 && resp.body) {
-          try {
-            const parsed = parseEasynewsJson(resp.body);
-            writeCachedSearch(extraReqs[i].key, parsed);
-            out.push({ query: extraReqs[i].query, payload: parsed });
-          } catch {
-            // Ignore malformed extra page.
-          }
-        }
-      }
     }
   }
 
@@ -2110,12 +2059,6 @@ function handleConfigure(req: Request) {
   if (raw.minDurationSec !== undefined && (Number.isNaN(Number(raw.minDurationSec)) || Number(raw.minDurationSec) < 0)) {
     errors["/minDurationSec"] = "Enter a non-negative duration in seconds.";
   }
-  if (raw.maxPages !== undefined) {
-    const mp = Number(raw.maxPages);
-    if (!Number.isFinite(mp) || mp < 1 || mp > 3) {
-      errors["/maxPages"] = "Choose between 1 and 3 result pages.";
-    }
-  }
   if (raw.maxResults !== undefined) {
     const mr = Number(raw.maxResults);
     if (!Number.isFinite(mr) || mr < 1 || mr > 100) {
@@ -2242,10 +2185,9 @@ function runFallbackEntries(
   countries?: string[],
 ): { rawCount: number; candidates: MappedCandidate[] } {
   if (entries.length === 0) return { rawCount: 0, candidates: [] };
-  const fbSettings = { ...settings, maxPages: 1 };
   const fetched = fetchEasynewsQueries(
     entries.map((e) => e.outbound),
-    fbSettings,
+    settings,
     auth,
     Math.min(perPage, 100),
     callBudgetTimeoutMs(6000),
@@ -2351,7 +2293,7 @@ function runQueryPipeline(
     }
     if (candidates.length === 0 && settings.advancedSearch) {
       usedFallback = true;
-      const basicSettings: EasynewsSettings = { ...settings, advancedSearch: false, maxPages: 1 };
+      const basicSettings: EasynewsSettings = { ...settings, advancedSearch: false };
       const basicQueries = [qOut];
       const unstrippedFull = sanitizeOutboundQuery(rawQuery);
       if (unstrippedFull && !basicQueries.includes(unstrippedFull)) basicQueries.push(unstrippedFull);
@@ -2571,7 +2513,7 @@ function handleStream(req: Request) {
         candidates = fb.candidates;
       }
       if (candidates.length === 0 && settings.advancedSearch && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {
-        const basicSettings: EasynewsSettings = { ...settings, advancedSearch: false, maxPages: 1 };
+        const basicSettings: EasynewsSettings = { ...settings, advancedSearch: false };
         const basicQueries = [qOut];
         const unstrippedFull = sanitizeOutboundQuery(rawQuery);
         if (unstrippedFull && !basicQueries.includes(unstrippedFull)) basicQueries.push(unstrippedFull);
@@ -2735,7 +2677,6 @@ function handleOverview() {
     settings.ignoreSeasonPacks ? "Skip season packs" : "",
     settings.minSizeMb > 0 ? `Min ${settings.minSizeMb} MB` : "",
     settings.minDurationSec > 0 ? `Min ${settings.minDurationSec}s` : "",
-    settings.maxPages > 1 ? `Up to ${settings.maxPages} pages` : "",
   ].filter(Boolean).join(", ") || "None";
 
   let last: SavedTestSearch | null = null;
