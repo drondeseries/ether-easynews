@@ -2417,6 +2417,77 @@ function summarizeTestSearch(last: SavedTestSearch | null): string {
   return searchSummary;
 }
 
+function overviewSpec(hasCreds: boolean, authFailed: boolean) {
+  return {
+    specVersion: 1,
+    layout: "detail",
+    header: [
+      {
+        kind: "page-header",
+        title: "$t:page_label",
+        description: "$t:summary",
+      },
+    ],
+    body: [
+      {
+        kind: "panel",
+        title: "$t:search_test_panel",
+        blocks: [
+          {
+            kind: "widget",
+            widget: "ether.settingsForm",
+            props: {
+              groups: { $: "searchGroups" },
+              values: { $: "searchValues" },
+              action: "testSearch",
+              submitLabel: "$t:run_search",
+            },
+          },
+        ],
+      },
+      {
+        kind: "panel",
+        title: "$t:results_panel",
+        blocks: [
+          { kind: "text", content: { $: "searchSummary" } },
+          {
+            kind: "table",
+            variant: "app",
+            rows: { $: "results" },
+            rowKey: { $: "id" },
+            empty: { title: "$t:empty_title", description: "$t:empty_desc" },
+            columns: [
+              { header: "$t:col_release", cell: { kind: "text", field: { $: "release" } } },
+              { header: "$t:col_quality", cell: { kind: "badge", field: { $: "quality" }, variant: "secondary" } },
+              { header: "$t:col_video", cell: { kind: "text", field: { $: "video" } } },
+              { header: "$t:col_size", align: "right", cell: { kind: "text", field: { $: "size" } } },
+              { header: "$t:col_duration", align: "right", cell: { kind: "text", field: { $: "duration" } } },
+              { header: "$t:col_audio", cell: { kind: "text", field: { $: "languages" } } },
+              { header: "$t:col_subs", cell: { kind: "text", field: { $: "subs" } } },
+            ],
+          },
+        ],
+      },
+      {
+        kind: "stat-tile",
+        iconKey: "search",
+        accent: hasCreds && !authFailed ? "primary" : "warning",
+        label: "$t:account_status",
+        value: authFailed ? "$t:status_auth_failed" : hasCreds ? "$t:status_configured" : "$t:status_attention",
+      },
+      {
+        kind: "panel",
+        title: "$t:search_config",
+        blocks: [
+          { kind: "text", content: { $: "endpoint" } },
+          { kind: "text", content: { $: "sortOrder" } },
+          { kind: "text", content: { $: "activeFilters" } },
+        ],
+      },
+    ],
+  };
+}
+
 function handleOverview() {
   const settings = readSettings();
   const overviewPassword = readPassword();
@@ -2430,74 +2501,7 @@ function handleOverview() {
     status: 200,
     body: {
       title: "$t:page_label",
-      spec: {
-        specVersion: 1,
-        layout: "detail",
-        header: [
-          {
-            kind: "page-header",
-            title: "$t:page_label",
-            description: "$t:summary",
-          },
-        ],
-        body: [
-          {
-            kind: "panel",
-            title: "$t:search_test_panel",
-            blocks: [
-              {
-                kind: "widget",
-                widget: "ether.settingsForm",
-                props: {
-                  groups: { $: "searchGroups" },
-                  values: { $: "searchValues" },
-                  action: "testSearch",
-                  submitLabel: "$t:run_search",
-                },
-              },
-            ],
-          },
-          {
-            kind: "panel",
-            title: "$t:results_panel",
-            blocks: [
-              { kind: "text", content: { $: "searchSummary" } },
-              {
-                kind: "table",
-                variant: "app",
-                rows: { $: "results" },
-                rowKey: { $: "id" },
-                empty: { title: "$t:empty_title", description: "$t:empty_desc" },
-                columns: [
-                  { header: "$t:col_release", cell: { kind: "text", field: { $: "release" } } },
-                  { header: "$t:col_quality", cell: { kind: "badge", field: { $: "quality" }, variant: "secondary" } },
-                  { header: "$t:col_video", cell: { kind: "text", field: { $: "video" } } },
-                  { header: "$t:col_size", align: "right", cell: { kind: "text", field: { $: "size" } } },
-                  { header: "$t:col_duration", align: "right", cell: { kind: "text", field: { $: "duration" } } },
-                  { header: "$t:col_audio", cell: { kind: "text", field: { $: "languages" } } },
-                  { header: "$t:col_subs", cell: { kind: "text", field: { $: "subs" } } },
-                ],
-              },
-            ],
-          },
-          {
-            kind: "stat-tile",
-            iconKey: "search",
-            accent: hasCreds && !authFailed ? "primary" : "warning",
-            label: "$t:account_status",
-            value: authFailed ? "$t:status_auth_failed" : hasCreds ? "$t:status_configured" : "$t:status_attention",
-          },
-          {
-            kind: "panel",
-            title: "$t:search_config",
-            blocks: [
-              { kind: "text", content: { $: "endpoint" } },
-              { kind: "text", content: { $: "sortOrder" } },
-              { kind: "text", content: { $: "activeFilters" } },
-            ],
-          },
-        ],
-      },
+      spec: overviewSpec(hasCreds, authFailed),
       data: {
         searchGroups: [
           {
