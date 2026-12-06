@@ -83,7 +83,7 @@ for (const [title, query, strict, want, note] of matchCases) {
 test("matchesTitle: the title '2012' (a year-like number) with the request year", () => {
   const ctx = I.yearContextFromTitle("2012", 2009);
   assert.equal(I.matchesTitle("2012.2009.1080p.BluRay.x264.mkv", "2012", true, ctx), true);
-  assert.equal(I.matchesTitle("2012.2010.1080p.BluRay.x264.mkv", "2012", true, ctx), false);
+  assert.equal(I.matchesTitle("2012.2011.1080p.BluRay.x264.mkv", "2012", true, ctx), false);
 });
 
 test("matchesTitle with an empty query matches everything", () => {
@@ -93,5 +93,16 @@ test("matchesTitle with an empty query matches everything", () => {
 test("matchesTitle uses the supplied year context for a title that is a year", () => {
   const ctx = I.yearContextFromTitle("1917", 2019);
   assert.equal(I.matchesTitle("1917.2019.1080p.mkv", "1917", true, ctx), true);
-  assert.equal(I.matchesTitle("1917.2020.1080p.mkv", "1917", true, ctx), false);
+  assert.equal(I.matchesTitle("1917.2021.1080p.mkv", "1917", true, ctx), false);
+});
+
+test("matchesTitle: a movie year one off matches, two off does not; apostrophe spellings", () => {
+  const ctx = I.yearContextFromTitle("Blue Harbor", 2019);
+  assert.equal(I.matchesTitle("Blue.Harbor.2020.1080p.mkv", "Blue Harbor 2019", true, ctx), true);
+  assert.equal(I.matchesTitle("Blue.Harbor.2018.1080p.mkv", "Blue Harbor 2019", true, ctx), true);
+  assert.equal(I.matchesTitle("Blue.Harbor.2021.1080p.mkv", "Blue Harbor 2019", true, ctx), false);
+  assert.equal(I.matchesTitle("Blue.Harbor.2017.1080p.mkv", "Blue Harbor 2019", true, ctx), false);
+  assert.equal(I.matchesTitle("Don.t.Look.Up.2021.mkv", "Don't Look Up 2021", true), true);
+  assert.equal(I.matchesTitle("Don.t.Look.Up.2021.mkv", "Don’t Look Up 2021", true), true);
+  assert.equal(I.matchesTitle("Don.t.Look.Down.2021.mkv", "Don't Look Up 2021", true), false);
 });

@@ -156,6 +156,12 @@ function releaseYear(text: string, ctx?: YearContext): YearHit | null {
   return null;
 }
 
+// yearOk says whether a release year fits the requested year. Movies accept
+// one year either way (tol 1); series pass tol 0.
+function yearOk(q: number, t: number, tol: number): boolean {
+  return Math.abs(q - t) <= tol;
+}
+
 // withoutReleaseYears removes every year-like number from text except the
 // title's own numbers.
 function withoutReleaseYears(text: string, ctx?: YearContext): string {
@@ -1525,6 +1531,9 @@ function parseTorrentTitle(title: string, ctx?: YearContext): { title: string; y
 
 function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: YearContext): boolean {
   if (!query) return true;
+  // A release may spell the apostrophe as a separator ("Don.t.Look.Up"): also
+  // try the request with each apostrophe replaced by a space.
+  if (/['\u2019`]/.test(query) && matchesTitle(title, query.replace(/['\u2019`]/g, " "), strict, yearCtx)) return true;
   const ctx = yearCtx || yearContextFromPhrase(query);
   const sQuery = sanitizeTitle(query);
   const sTitle = sanitizeTitle(title);
@@ -1557,7 +1566,7 @@ function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: Y
     const sParsed = sanitizeTitle(parsed.title);
     // Remove only release years: a year-like number can be the title itself
     // ("2012", "1984") or part of it ("Wonder Woman 1984").
-    if (ctx.year && parsed.year && parsed.year !== ctx.year) return false;
+    if (ctx.year && parsed.year && !yearOk(ctx.year, parsed.year, 1)) return false;
     const qNoYear = withoutReleaseYears(sQuery, ctx) || sQuery;
     const pNoYear = withoutReleaseYears(sParsed, ctx) || sParsed;
 
@@ -1680,6 +1689,7 @@ function formatDurationHms(seconds?: number): string {
 }
 
 type MappedCandidate = {
+  yearNear?: boolean;
   hash: string;
   itemId: string;
   title: string;
@@ -1739,10 +1749,12 @@ class CandidateSet {
 }
 
 function sortCandidates(candidates: MappedCandidate[], sortOrder: EasynewsSettings["sortOrder"]): MappedCandidate[] {
+  // A release with the requested year always ranks ahead of a one-year-off one.
+  const near = (c: MappedCandidate) => (c.yearNear ? 1 : 0);
   if (sortOrder === "size") {
-    candidates.sort((a, b) => b.size - a.size);
+    candidates.sort((a, b) => near(a) - near(b) || b.size - a.size);
   } else if (sortOrder === "newest") {
-    candidates.sort((a, b) => b.postedEpoch - a.postedEpoch || b.size - a.size);
+    candidates.sort((a, b) => near(a) - near(b) || b.postedEpoch - a.postedEpoch || b.size - a.size);
   }
   return candidates;
 }
@@ -1752,6 +1764,16 @@ function sortCandidates(candidates: MappedCandidate[], sortOrder: EasynewsSettin
 function junkWordSearched(word: string, queryTokens: Set<string>): boolean {
   const parts = tokenize(word);
   return parts.length > 0 && parts.every((p) => queryTokens.has(p));
+}
+
+// episodeMarkerIndex is where the first season/episode marker starts in text, or -1.
+function episodeMarkerIndex(text: string): number {
+  let best = -1;
+  for (const re of [MULTI_EP_RE, RANGE_EP_RE, RANGE_X_RE, SEASON_WORD_EP_RE, SEASON_EP_RE]) {
+    const m = re.exec(text);
+    if (m && (best < 0 || m.index < best)) best = m.index;
+  }
+  return best;
 }
 
 function filterAndMapPayloads(
@@ -1788,6 +1810,13 @@ function filterAndMapPayloads(
       }
     }
   }
+  // Movies accept a release year one off; series (any season request) do not.
+  const yearTol = queryMeta.season === undefined ? 1 : 0;
+  const yearToken = queryMeta.year && !ctx.titleNumbers.includes(queryMeta.year) ? String(queryMeta.year) : "";
+  // With an apostrophe in the request, the split spelling ("don t") also counts.
+  const altTokens = queryTokens.size > 0 && /['\u2019`]/.test(strictPhrase) ? new Set(tokenize(strictPhrase.replace(/['\u2019`]/g, " "))) : null;
+  if (altTokens && episodeTokensRemoved) for (const t of altTokens) if (/^s\d{1,2}e\d{1,4}$/.test(t)) altTokens.delete(t);
+  const nearFound = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
 
   for (const payload of payloads) {
     for (const row of payload.rows) {
@@ -1827,7 +1856,14 @@ function filterAndMapPayloads(
 
       if (settings.strictMatch && !matchesTitle(title, strictPhrase, true, ctx)) continue;
 
-      if (queryMeta.year && titleMeta.year && queryMeta.year !== titleMeta.year) continue;
+      // An air year after the episode marker is not the show's year.
+      let relYear = titleMeta.year;
+      if (relYear !== undefined && queryMeta.season !== undefined) {
+        const mi = episodeMarkerIndex(title);
+        if (mi >= 0) relYear = releaseYear(title.slice(0, mi), ctx)?.year;
+      }
+      const yearNear = !!(queryMeta.year && relYear && queryMeta.year !== relYear);
+      if (yearNear && !yearOk(queryMeta.year!, relYear!, yearTol)) continue;
       if (queryMeta.season !== undefined && titleMeta.season !== undefined && queryMeta.season !== titleMeta.season) continue;
       if (queryMeta.episode !== undefined && titleMeta.episode !== undefined && queryMeta.episode !== titleMeta.episode) {
         if (!titleMeta.episodes || !titleMeta.episodes.includes(queryMeta.episode)) continue;
@@ -1835,7 +1871,16 @@ function filterAndMapPayloads(
 
       if (queryTokens.size > 0) {
         const titleToks = new Set(tokenize(title));
-        if (!isTokenSubset(episodeTokensRemoved ? subsetTokens : queryTokens, titleToks)) continue;
+        const baseTokens = episodeTokensRemoved ? subsetTokens : queryTokens;
+        const tokenSets = altTokens ? [baseTokens, altTokens] : [baseTokens];
+        // A one-year-off release lacks the request's year token.
+        const tokensOk = tokenSets.some((ts) => {
+          if (!yearNear || !yearToken || !ts.has(yearToken)) return isTokenSubset(ts, titleToks);
+          const without = new Set(ts);
+          without.delete(yearToken);
+          return isTokenSubset(without, titleToks);
+        });
+        if (!tokensOk) continue;
         if (episodeTokensRemoved) {
           // The literal sNNeNN token is replaced by parsed markers, so other
           // spellings (S01E01E02, 1x03, S01.E03) match, but only the same season
@@ -1880,11 +1925,16 @@ function filterAndMapPayloads(
         sig: row.sig,
       };
 
-      found.add(candidate);
+      if (yearNear) {
+        candidate.yearNear = true;
+        nearFound.add(candidate);
+      } else found.add(candidate);
     }
   }
 
-  return sortCandidates(found.values(), settings.sortOrder);
+  // A year-exact release beats a one-year-off one: near ones stay only when no exact one exists.
+  const kept = found.values();
+  return sortCandidates(kept.length > 0 ? kept : nearFound.values(), settings.sortOrder);
 }
 
 // ── Batch KV Storage for /ether/open/{id} ─────────────────────────────────────
