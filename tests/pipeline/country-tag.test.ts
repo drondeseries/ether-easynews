@@ -49,12 +49,24 @@ test("country not in the tag set or not text: neither tagged file", () => {
   assert.deepEqual(press({ ...office(), country: ["United States"] }).names, [UNTAGGED]);
   assert.deepEqual(press(office("")).names, [UNTAGGED]);
 });
-test("a show with several countries accepts any of its own and not another", () => {
-  const files = [...FILES, "The.Office.AU.S05E10.1080p.WEB.x264.mkv"];
-  const { names } = press(office("United Kingdom, United States"), files);
+const KEY = "imdb:tt0386676";
+const again = () => plugin.handle({ method: "GET", path: "/stream/series/tt0386676:5:10.json", query: {} }).body.streams.map((s: any) => s.ether.releaseName).sort() as string[];
+for (const c of ["United Kingdom, United States", "USA, UK", "United States, Germany"]) {
+  test(`ambiguous country "${c}": no tagged file, first press and cached second press`, () => {
+    const files = [...FILES, "The.Office.AU.S05E10.1080p.WEB.x264.mkv"];
+    const { names } = press(office(c), files);
+    assert.deepEqual(names, [UNTAGGED]);
+    assert.deepEqual(again(), [UNTAGGED]);
+  });
+}
+test('"USA, United States" is one tag: .US. accepted, .UK. not', () => {
+  const { names } = press(office("USA, United States"));
   assert.equal(us(names).length, 1);
-  assert.equal(uk(names).length, 1);
-  assert.equal(names.filter((x) => x.includes(".AU.")).length, 0);
+  assert.equal(uk(names).length, 0);
+});
+test("a cache entry holding two tags from the old format: no tagged file", () => {
+  const { names } = press(null, FILES, { [KEY]: JSON.stringify({ title: "The Office", year: 2005, country: "United Kingdom, United States", countries: ["uk", "us"], ts: Date.now() }) });
+  assert.deepEqual(names, [UNTAGGED]);
 });
 test("country names map to tags", () => {
   const files = ["US", "UK", "AU", "NZ", "CA"].map((t) => `The.Office.${t}.S05E10.mkv`);

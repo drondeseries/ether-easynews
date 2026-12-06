@@ -82,15 +82,20 @@ const COUNTRY_NAMES: Record<string, string> = {
 };
 
 // countryTagsFromCinemeta maps Cinemeta's free-text country ("United States",
-// "United Kingdom, Canada") to country tags. A name that is not mapped adds nothing.
+// "United Kingdom, Canada") to country tags. Only a show that maps to exactly one tag
+// ("USA, United States" is one) gets one; no mapped country, several distinct tags or an
+// unmapped country beside a mapped one is ambiguous and gives none (no tagged release accepted).
 function countryTagsFromCinemeta(raw: unknown): string[] {
   if (typeof raw !== "string") return [];
   const tags: string[] = [];
   for (const part of raw.split(/[,;/]/)) {
-    const tag = COUNTRY_NAMES[part.trim().toLowerCase()];
-    if (tag && !tags.includes(tag)) tags.push(tag);
+    const name = part.trim().toLowerCase();
+    if (!name) continue;
+    const tag = COUNTRY_NAMES[name];
+    if (!tag) return [];
+    if (!tags.includes(tag)) tags.push(tag);
   }
-  return tags;
+  return tags.length === 1 ? tags : [];
 }
 const NOISE_WORDS = new Set(["remastered", "extended", "uncut", "director", "cut", "special", "edition", "imax"]);
 
@@ -1558,7 +1563,7 @@ function parseTorrentTitle(title: string, ctx?: YearContext): { title: string; y
 // only a tag the requested show is known to carry (countries, from Cinemeta).
 function withoutCountryTag(titleWords: string[], queryWords: string[], countries?: string[]): string[] {
   const at = queryWords.length;
-  if (!countries || titleWords.length <= at || !COUNTRY_TAGS.has(titleWords[at]) || !countries.includes(titleWords[at])) return titleWords;
+  if (!countries || countries.length !== 1 || titleWords.length <= at || !COUNTRY_TAGS.has(titleWords[at]) || !countries.includes(titleWords[at])) return titleWords;
   if (!queryWords.every((w, i) => titleWords[i] === w)) return titleWords;
   return titleWords.slice(0, at).concat(titleWords.slice(at + 1));
 }
