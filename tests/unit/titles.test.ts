@@ -133,3 +133,35 @@ test("matchesTitle strict: request 'Us' 2019 with its year", () => {
   assert.equal(I.matchesTitle("Us.2019.1080p.BluRay.mkv", "Us 2019", true), true);
   assert.equal(I.matchesTitle("Us.And.Them.2019.1080p.mkv", "Us 2019", true), false);
 });
+
+// S9 / N2 guard: with a country tag accepted, a tagged file of another country's show must not pass.
+function strictSeries(names: string[], query: string, year?: number) {
+  const row = (fn: string) => ({
+    hash: "h-" + fn, itemId: "", fn, displayFn: fn, ext: ".mkv", sig: "", size: 2 * 1024 ** 3, subject: "", poster: "",
+    posted: 1700000000, durRaw: 6000, fullres: "", passwd: false, virus: false, ftype: "VIDEO", alangs: [], slangs: [],
+    vcodec: "", acodec: "", bps: 0,
+  });
+  const payload = { downURL: "https://dl.example.invalid", dlFarm: "f", dlPort: "443", sid: "s", numPages: 1, rows: names.map(row) };
+  const settings = I.normalizeSettings({ username: "u", strictMatch: true });
+  const meta = I.extractReleaseMarkers(query);
+  const ctx = I.yearContextFromTitle("The Office", year);
+  if (year) meta.year = year; else delete meta.year;
+  return I.filterAndMapPayloads([payload], settings, meta, new Set<string>(I.tokenize(query)), query, ctx).map((c: any) => c.fn);
+}
+test("country tag + release year: the year must agree with the requested show year", () => {
+  assert.deepEqual(strictSeries(["The.Office.US.2005.S05E10.1080p.WEB.mkv"], "The Office S05E10", 2001), []);
+  assert.deepEqual(strictSeries(["The.Office.UK.2001.S05E10.1080p.WEB.mkv"], "The Office S05E10", 2001).length, 1);
+  assert.deepEqual(strictSeries(["The.Office.US.2005.S05E10.1080p.WEB.mkv"], "The Office S05E10", 2005).length, 1);
+  assert.deepEqual(strictSeries(["The.Office.US.2004.S05E10.1080p.WEB.mkv"], "The Office S05E10", 2005), [], "no tolerance for series");
+});
+test("country tag without a release year or without a request year stays ambiguous and is accepted", () => {
+  assert.equal(strictSeries(["The.Office.US.S05E10.1080p.WEB.mkv"], "The Office S05E10", 2001).length, 1);
+  assert.equal(strictSeries(["The.Office.US.2005.S05E10.1080p.WEB.mkv"], "The Office S05E10").length, 1);
+});
+test("request title with its own country tag rejects a different tag", () => {
+  for (const q of ["The Office UK S05E10", "The Office (UK) S05E10"]) {
+    assert.equal(I.matchesTitle("The.Office.US.S05E10.mkv", q, true), false, q);
+    assert.equal(I.matchesTitle("The.Office.UK.S05E10.mkv", q, true), true, q);
+    assert.equal(I.matchesTitle("The.Office.S05E10.mkv", q, true), false, q + " untagged: strict as before");
+  }
+});
