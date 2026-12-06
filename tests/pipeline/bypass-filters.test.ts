@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeEther } from "../helpers/fake-ether.ts";
 import { PLUGIN_PATH } from "../helpers/plugin-path.ts";
-import { isSearch } from "../helpers/easynews.ts";
+import { isSearch, searchText } from "../helpers/easynews.ts";
 
 const plugin = await import(PLUGIN_PATH);
 
@@ -52,4 +52,22 @@ test("the overview does not list active filters after an unfiltered search", () 
   const filtered = plugin.handle({ method: "GET", path: "/ether/view/overview" }).body.data.activeFilters;
   assert.match(filtered, /^Active filters: /);
   void fake;
+});
+
+test("bypass runs the zero-result fallback like the filtered search does", () => {
+  const empty = JSON.stringify({ downURL: "https://dl.example/dl", dlFarm: "f", dlPort: "443", sid: "SID", data: [] });
+  // Only the phrasing without the year finds anything.
+  const route = (r: any) => (isSearch(r) ? { status: 200, body: searchText(r).includes("2015") ? empty : payload } : undefined);
+  const run = (bypassFilters: boolean) => {
+    const fake = installFakeEther({ settings: { allowPassworded: false }, route });
+    plugin.handle({ method: "POST", path: "/ether/action/testSearch", body: { query: "Blue Harbor 2015", bypassFilters } });
+    return JSON.parse(fake.kv.get("last_test_search") as string);
+  };
+  const filtered = run(false);
+  const bypassed = run(true);
+  assert.equal(filtered.usedFallback, true);
+  assert.equal(bypassed.usedFallback, true);
+  assert.equal(filtered.matchedCount, 1);
+  assert.equal(bypassed.rawCount, filtered.rawCount);
+  assert.equal(bypassed.matchedCount, 6, "every hit of the fallback query, unfiltered");
 });

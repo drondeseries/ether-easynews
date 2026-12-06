@@ -1911,6 +1911,7 @@ function runFallbackEntries(
   perPage: number,
   bypassCache: boolean,
   countries?: string[],
+  unfiltered = false,
 ): { rawCount: number; candidates: MappedCandidate[] } {
   if (entries.length === 0) return { rawCount: 0, candidates: [] };
   const fetched = fetchEasynewsQueries(
@@ -1934,6 +1935,11 @@ function runFallbackEntries(
   for (const entry of entries) {
     const payloads = byQuery.get(entry.outbound);
     if (!payloads || payloads.length === 0) continue;
+    if (unfiltered) {
+      // Bypass: same queries, no title, year or token matching (an empty phrase matches every title).
+      for (const c of filterAndMapPayloads(payloads, filterSettings, {}, new Set<string>(), "", yearContextFromPhrase(""))) merged.add(c);
+      continue;
+    }
     const fbTokens = new Set(tokenize(entry.rawPhrase));
     const fbMeta = extractReleaseMarkers(entry.rawPhrase);
     if (overrideMeta) {
@@ -1996,7 +2002,7 @@ function runQueryPipeline(
   );
   let usedFallback = false;
 
-  if (!bypassFilters && candidates.length === 0 && settings.fallbackSearch) {
+  if (candidates.length === 0 && settings.fallbackSearch) {
     const tailMatch = TAIL_RE.exec(rawQuery);
     let titlePart = tailMatch ? rawQuery.slice(0, tailMatch.index).trim() : rawQuery;
     let suffix = tailMatch ? rawQuery.slice(tailMatch.index) : "";
@@ -2010,7 +2016,7 @@ function runQueryPipeline(
     const fbEntries = collectFallbackEntries(rawQuery, titlePart, suffix, settings, new Set(queriesToRun));
     if (fbEntries.length > 0) {
       usedFallback = true;
-      const fb = runFallbackEntries(fbEntries, settings, filterSettings, queryMeta, auth, perPage, bypassCache);
+      const fb = runFallbackEntries(fbEntries, settings, filterSettings, queryMeta, auth, perPage, bypassCache, undefined, bypassFilters);
       rawCount += fb.rawCount;
       candidates = fb.candidates;
     }
