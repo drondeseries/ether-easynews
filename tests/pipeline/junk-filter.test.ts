@@ -37,7 +37,7 @@ test("clean and previously dropped releases behave as before", () => {
 
 test("a junk word searched as a whole word is kept", () => {
   assert.equal(run(["Cats.TS.2019.x264"], mv("Cats TS", "2019")).length, 1);
-  assert.equal(run(["Cam.2020.CAM.x264"], mv("Cam", "2020")).length, 1); // accepted: the title is the junk word
+  assert.equal(run(["Cam.2020.1080p.BluRay"], mv("Cam", "2020")).length, 1);
 });
 
 test("multi-part junk words need every part in the query", () => {
@@ -52,4 +52,12 @@ test("excludeRegex compares whole words too", () => {
   assert.deepEqual(run(["Dogs.2019.xvid"], mv("Dogs", "2019"), s), []);
   assert.equal(run(["Dogs.xvid.2019"], mv("Dogs xvid", "2019"), s).length, 1);
   assert.equal(run(["Cats.2019.1080p.BluRay"], mv("Cats", "2019"), { excludeRegex: "\\bts\\b|xvid" }).length, 1);
+});
+
+test("every junk match is examined: a searched title word does not hide a real junk tag", () => {
+  assert.deepEqual(run(["Cam.2020.TS.x264"], mv("Cam", "2020")), []);
+  assert.deepEqual(run(["Cam.2020.CAM"], mv("Cam", "2020")), []); // junk word after the release year is a tag, even if it equals the title
+  assert.equal(run(["Cam.2020.1080p.BluRay"], mv("Cam", "2020")).length, 1);
+  assert.equal(run(["Dogs.2019.CAM"], mv("Dogs cam", "2019"), { strictMatch: false }).length, 1); // junk word searched on its own, not in the title part
+  assert.equal(run(["Cam.CAM.2020.x264"], mv("Cam", "2020")).length, 1); // LIMIT: before the year, the same word cannot be told from the title
 });

@@ -89,6 +89,7 @@ const MAX_FALLBACK_QUERIES = 6;
 const MAX_EXTRA_PAGE_FETCHES = 4;
 
 const TRASH_REJECTION_RE = /\b(?:cam|camrip|hdcam|hd-cam|telesync|telecine|tc|ts|hdts|hd-ts|scr|screener|dvdscr|dvdscreener|bdscr|3d|sbs|ou|h-sbs|h-ou|half-sbs|half-ou|hsbs|hou|halfsbs|halfou|hc|korsub|korean(?:[._\s])*sub)\b/i;
+const TRASH_REJECTION_GLOBAL_RE = new RegExp(TRASH_REJECTION_RE.source, "gi");
 const YEAR_RE = /\b(19[2-9]\d|20[0-2]\d)\b/;
 
 type YearHit = { year: number; index: number };
@@ -1839,11 +1840,19 @@ function filterAndMapPayloads(
       const titleMeta = extractReleaseMarkers(title, quality, ctx);
 
       if (settings.discardLowQuality) {
-        const tm = TRASH_REJECTION_RE.exec(title);
-        if (tm) {
-          const word = tm[0].toLowerCase();
-          if (!junkWordSearched(word, queryTokens)) continue;
+        // Every junk match counts: a searched word ("Cam") must not hide a real tag after it ("TS").
+        // A match after the release year is a tag when the same word already sits in the title part before it.
+        const yearAt = releaseYear(title, ctx)?.index ?? -1;
+        const titleToks = new Set(yearAt > 0 ? tokenize(title.slice(0, yearAt)) : []);
+        let junk = false;
+        for (const tm of title.matchAll(TRASH_REJECTION_GLOBAL_RE)) {
+          const afterYear = yearAt >= 0 && (tm.index ?? 0) > yearAt && tokenize(tm[0]).every((p) => titleToks.has(p));
+          if (afterYear || !junkWordSearched(tm[0].toLowerCase(), queryTokens)) {
+            junk = true;
+            break;
+          }
         }
+        if (junk) continue;
       }
 
       if (customExclude) {
