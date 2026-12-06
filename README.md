@@ -3,7 +3,7 @@
 Ether source plugin that searches Easynews and returns direct video streams for movies and TV episodes.
 
 - **Plugin ID:** `community.easynews`
-- **Current version:** `1.0.10`
+- **Current version:** `1.0.11`
 - **Ether:** hosted plugin using Easynews 3.0 search
 
 ## Install
@@ -27,7 +27,7 @@ This plugin runs in Ether's hosted QuickJS runtime. It has no Node.js dependenci
 stage=$(mktemp -d)
 tar --exclude=.git --exclude=.github --exclude=node_modules --exclude=dist --exclude=tests -cf - . | tar -xf - -C "$stage"
 ether plugin check "$stage"
-ether plugin pack -o community.easynews-1.0.10.etherpkg "$stage"
+ether plugin pack -o community.easynews-1.0.11.etherpkg "$stage"
 ```
 
 ### Tests
