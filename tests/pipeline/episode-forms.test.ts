@@ -71,3 +71,30 @@ test("wrong show with the same episode is rejected", () => {
   assert.ok(!found("Other.Show.S01E03.1080p.WEB.x264", 1, 3));
   assert.ok(!found("Other.Show.1x03.720p.HDTV.x264", 1, 3));
 });
+
+// An episode number ends at a non-digit; a longer number is a different episode.
+test("four-digit episodes are not read as their first three digits", () => {
+  assert.ok(!found("Pine.Valley.S01E1000.1080p.WEB.x264", 1, 100));
+  assert.ok(!found("Pine.Valley.S01E1071.1080p.WEB.x264", 1, 107));
+  assert.ok(!found("Pine.Valley.1x1000.720p.HDTV.x264", 1, 100));
+  assert.ok(!found("Pine.Valley.S01E1000E1001.1080p.WEB.x264", 1, 100));
+  assert.ok(!found("Pine.Valley.S01.E1000.1080p.WEB.x264", 1, 100));
+  assert.ok(!found("Pine.Valley.Season.1.Episode.1000.1080p", 1, 100));
+});
+test("genuine E100, E107 and E1000 requests still match their own files", () => {
+  assert.ok(found("Pine.Valley.S01E100.1080p.WEB.x264", 1, 100));
+  assert.ok(found("Pine.Valley.S01E107.1080p.WEB.x264", 1, 107));
+  assert.ok(found("Pine.Valley.S01E1000.1080p.WEB.x264", 1, 1000));
+  assert.ok(found("Pine.Valley.S01E1071.1080p.WEB.x264", 1, 1071));
+  assert.ok(found("Pine.Valley.1x1000.720p.HDTV.x264", 1, 1000));
+});
+test("a season or episode that is the tail or head of a longer number is not matched", () => {
+  assert.ok(!found("Pine.Valley.10x03.720p.HDTV.x264", 0, 3));
+  assert.ok(!found("Pine.Valley.10x03.720p.HDTV.x264", 1, 3));
+  assert.ok(!found("Pine.Valley.S011E03.1080p.WEB.x264", 1, 3));
+  assert.ok(!found("Pine.Valley.1x030.720p.HDTV.x264", 1, 3));
+});
+test("a dash range with mismatched zero padding is not expanded", () => {
+  assert.ok(!found("Pine.Valley.S01E01-E020.1080p.WEB.x264", 1, 2));
+  assert.ok(found("Pine.Valley.S01E01-E02.1080p.WEB.x264", 1, 2));
+});

@@ -174,12 +174,12 @@ function withoutReleaseYears(text: string, ctx?: YearContext): string {
 }
 
 const QUALITY_RE = /(2160|1440|1080|720|480|360)\s*(p|i)?/i;
-const SEASON_EP_RE = /(?:s(\d{1,2})[\s._-]*e(\d{1,3})|(?<!\d)(\d{1,2})x(\d{1,3})(?!\d)|\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})\b|\bep(?:isode)?[\s._-]*(\d{1,3})\b)/i;
-const RANGE_EP_RE = /\bs(\d{1,2})[\s._-]*e(\d{1,3})[\s._-]*(?:-|to|e)[\s._-]*e?(\d{1,3})\b/i;
-const RANGE_X_RE = /\b(\d{1,2})x(\d{1,3})[\s._-]*(?:-|to)[\s._-]*(\d{1,3})\b/i;
-const MULTI_EP_RE = /\bs(\d{1,2})[\s._-]*(e\d{1,3}(?:[\s._-]*-?[\s._-]*e\d{1,3})+)(?!\d)/i;
-const SEASON_WORD_EP_RE = /\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})[\s._-]*(?:episode|ep)[\s._-]*(\d{1,3})(?!\d)/i;
-const TAIL_RE = /\s+(?=(?:s\d{1,2}(?:e\d{1,3})?|e\d{1,3}|\d{3,4}p)(?:\b|$))/i;
+const SEASON_EP_RE = /(?:s(\d{1,2})[\s._-]*e(\d{1,4})(?!\d)|(?<!\d)(\d{1,2})x(\d{1,4})(?!\d)|\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})\b|\bep(?:isode)?[\s._-]*(\d{1,4})(?!\d))/i;
+const RANGE_EP_RE = /\bs(\d{1,2})[\s._-]*e(\d{1,4})[\s._-]*(?:-|to|e)[\s._-]*e?(\d{1,4})(?!\d)/i;
+const RANGE_X_RE = /(?<!\d)(\d{1,2})x(\d{1,4})[\s._-]*(?:-|to)[\s._-]*(\d{1,4})(?!\d)/i;
+const MULTI_EP_RE = /\bs(\d{1,2})[\s._-]*(e\d{1,4}(?:[\s._-]*-?[\s._-]*e\d{1,4})+)(?!\d)/i;
+const SEASON_WORD_EP_RE = /\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})[\s._-]*(?:episode|ep)[\s._-]*(\d{1,4})(?!\d)/i;
+const TAIL_RE = /\s+(?=(?:s\d{1,2}(?:e\d{1,4})?|e\d{1,4}|\d{3,4}p)(?:\b|$))/i;
 
 const LANG_GROUPS: Array<[string, string, string[]]> = [
   ["nor", "no", ["no", "nb", "nn", "nob", "nno", "nor"]],
@@ -1312,7 +1312,10 @@ function extractReleaseMarkers(text: string, qualityHint = "", ctx?: YearContext
     const first = eps[0];
     const last = eps[eps.length - 1];
     const increasing = eps.every((v, i) => i === 0 || v > eps[i - 1]);
-    if (increasing && last - first <= 24) {
+    // E01-E020 mixes padding widths: more likely a stray digit than a range.
+    const digits = mm[2].split(/e/i).filter(Boolean).map((v) => v.replace(/\D/g, ""));
+    const mixedPad = digits.some((d) => d.length > 1 && d[0] === "0" && digits.some((o) => o.length < d.length));
+    if (increasing && !mixedPad && last - first <= 24) {
       info.season = Number(mm[1]);
       info.episode = first;
       info.episodes = /-/.test(mm[2]) ? Array.from({ length: last - first + 1 }, (_, i) => first + i) : eps;
@@ -1324,7 +1327,8 @@ function extractReleaseMarkers(text: string, qualityHint = "", ctx?: YearContext
     const season = Number(rm[1]);
     const start = Number(rm[2]);
     const end = Number(rm[3]);
-    if (start < end && end - start <= 24) {
+    const padMixed = [rm[2], rm[3]].some((d) => d.length > 1 && d[0] === "0" && [rm[2], rm[3]].some((o) => o.length < d.length));
+    if (start < end && !padMixed && end - start <= 24) {
       info.season = season;
       info.episode = start;
       info.episodes = [];
@@ -1403,7 +1407,7 @@ function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: Y
   const sTitle = sanitizeTitle(title);
   // Match complete episode markers before the season-only fallback, so S01E01
   // is never treated as a bare S01 marker when extracting the series title.
-  const sePat = /\bs\d+\s*e\s*\d+(?:\s*e\s*\d+)*\b|\b\d{1,2}\s*x\s*\d{1,3}\b|\bseason\s*\d+|\bep(?:isode)?\s*\d+|\bs\d+\b/i;
+  const sePat = /\bs\d+\s*e\s*\d+(?:\s*e\s*\d+)*\b|\b\d{1,2}\s*x\s*\d{1,4}\b|\bseason\s*\d+|\bep(?:isode)?\s*\d+|\bs\d+\b/i;
   const mainQuery = sQuery.split(sePat)[0].trim();
 
   if (strict) {
