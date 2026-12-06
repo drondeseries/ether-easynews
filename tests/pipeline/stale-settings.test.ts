@@ -12,6 +12,9 @@ const plugin = await import(PLUGIN_PATH);
 const STALE: Record<string, unknown> = {
   maxPages: 9,
   advancedSearch: true,
+  extraTerms: "WEB-DL",
+  requireSubs: "eng",
+  excludeRegex: "(", // used to be a validation error
 };
 
 test("configure accepts a map that still holds removed settings", () => {

@@ -23,10 +23,7 @@ type EasynewsSettings = {
   transliterateNorwegian: boolean;
   fallbackSearch: boolean;
   customTitles: string;
-  extraTerms: string;
-  requireSubs: string;
   queryReplace: string;
-  excludeRegex: string;
   maxResults: number;
 };
 
@@ -44,10 +41,7 @@ const DEFAULT_SETTINGS: EasynewsSettings = {
   transliterateNorwegian: false,
   fallbackSearch: true,
   customTitles: "",
-  extraTerms: "",
-  requireSubs: "",
   queryReplace: "",
-  excludeRegex: "",
   maxResults: 25,
 };
 
@@ -348,10 +342,7 @@ function normalizeSettings(raw: Record<string, unknown>): EasynewsSettings {
     transliterateNorwegian: bool(raw.transliterateNorwegian, DEFAULT_SETTINGS.transliterateNorwegian),
     fallbackSearch: bool(raw.fallbackSearch, DEFAULT_SETTINGS.fallbackSearch),
     customTitles: typeof raw.customTitles === "string" ? raw.customTitles : DEFAULT_SETTINGS.customTitles,
-    extraTerms: str(raw.extraTerms, DEFAULT_SETTINGS.extraTerms),
-    requireSubs: str(raw.requireSubs, DEFAULT_SETTINGS.requireSubs),
     queryReplace: typeof raw.queryReplace === "string" ? raw.queryReplace : DEFAULT_SETTINGS.queryReplace,
-    excludeRegex: str(raw.excludeRegex, DEFAULT_SETTINGS.excludeRegex),
     maxResults: num(raw.maxResults, DEFAULT_SETTINGS.maxResults, 1, 100),
   };
 }
@@ -1612,15 +1603,6 @@ function normalizeDisplayTitle(row: SlimRow): string {
   return fallback;
 }
 
-function canonLangSet(codes: string[]): Set<string> {
-  const out = new Set<string>();
-  for (const c of codes) {
-    const low = (c || "").trim().toLowerCase();
-    if (low) out.add(LANG_CANON[low] || low);
-  }
-  return out;
-}
-
 function mapLanguagesIso1(langs: string[]): string[] {
   const out: string[] = [];
   for (const raw of langs) {
@@ -1764,18 +1746,6 @@ function filterAndMapPayloads(
 ): MappedCandidate[] {
   const ctx = yearCtx || yearContextFromPhrase(strictPhrase, queryMeta.year);
   const minBytes = settings.minSizeMb * 1024 * 1024;
-  let customExclude: RegExp | null = null;
-  if (settings.excludeRegex) {
-    try {
-      customExclude = new RegExp(settings.excludeRegex, "i");
-    } catch {
-      customExclude = null;
-    }
-  }
-  const wantSubs = settings.requireSubs
-    ? canonLangSet(settings.requireSubs.split(",").map((s) => s.trim()).filter(Boolean))
-    : null;
-
   const found = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
 
   const subsetTokens = new Set(queryTokens);
@@ -1828,22 +1798,6 @@ function filterAndMapPayloads(
         if (junk) continue;
       }
 
-      if (customExclude) {
-        const cm = customExclude.exec(title);
-        if (cm) {
-          // 1.0.10 rule, kept for the user's own pattern: spared when the match overlaps a query token.
-          const word = cm[0].toLowerCase();
-          let searched = false;
-          for (const t of queryTokens) {
-            if (t.includes(word) || word.includes(t)) {
-              searched = true;
-              break;
-            }
-          }
-          if (!searched) continue;
-        }
-      }
-
       if (settings.strictMatch && !matchesTitle(title, strictPhrase, true, ctx)) continue;
 
       // An air year after the episode marker is not the show's year.
@@ -1870,18 +1824,6 @@ function filterAndMapPayloads(
           if (titleMeta.season !== queryMeta.season || titleMeta.episode === undefined) continue;
           if (titleMeta.episode !== queryMeta.episode && !(titleMeta.episodes && titleMeta.episodes.includes(queryMeta.episode!))) continue;
         }
-      }
-
-      if (wantSubs && wantSubs.size > 0) {
-        const rowSubs = canonLangSet(row.slangs);
-        let okSub = false;
-        for (const w of wantSubs) {
-          if (rowSubs.has(w)) {
-            okSub = true;
-            break;
-          }
-        }
-        if (!okSub) continue;
       }
 
       const postedEpoch = coerceEpoch(row.posted);
@@ -2058,13 +2000,6 @@ function handleConfigure(req: Request) {
       errors["/maxResults"] = "Choose a limit between 1 and 100.";
     }
   }
-  if (typeof raw.excludeRegex === "string" && raw.excludeRegex.trim() !== "") {
-    try {
-      new RegExp(raw.excludeRegex.trim(), "i");
-    } catch {
-      errors["/excludeRegex"] = "Enter a valid regular expression.";
-    }
-  }
   if (typeof raw.customTitles === "string") {
     const ct = raw.customTitles.trim();
     if (ct.startsWith("{") || ct.startsWith("[")) {
@@ -2236,12 +2171,6 @@ function runQueryPipeline(
   const qOut = buildOutboundQuery(rawQuery, "", settings);
 
   const queriesToRun = [qOut];
-  if (settings.extraTerms) {
-    for (const term of settings.extraTerms.split(",").map((s) => s.trim()).filter(Boolean)) {
-      const extraQ = `${qOut} ${term}`;
-      if (!queriesToRun.includes(extraQ)) queriesToRun.push(extraQ);
-    }
-  }
 
   const filterSettings: EasynewsSettings = bypassFilters
     ? {
@@ -2251,8 +2180,6 @@ function runQueryPipeline(
         discardLowQuality: false,
         allowPassworded: true,
         strictMatch: false,
-        requireSubs: "",
-        excludeRegex: "",
       }
     : settings;
 
@@ -2439,12 +2366,6 @@ function handleStream(req: Request) {
   ) {
     const yearQ = buildOutboundQuery(parsed.title, `${suffix} ${parsed.year}`, settings);
     if (yearQ && !queriesToRun.includes(yearQ)) queriesToRun.push(yearQ);
-  }
-  if (settings.extraTerms) {
-    for (const term of settings.extraTerms.split(",").map((s) => s.trim()).filter(Boolean)) {
-      const extraQ = `${qOut} ${term}`;
-      if (!queriesToRun.includes(extraQ)) queriesToRun.push(extraQ);
-    }
   }
 
   const auth = authHeader(settings.username, password);

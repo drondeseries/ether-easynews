@@ -114,31 +114,10 @@
     },
     {
       "default": "",
-      "hint": "$t:extra_terms_hint",
-      "key": "extraTerms",
-      "kind": "text",
-      "label": "$t:extra_terms_label"
-    },
-    {
-      "default": "",
-      "hint": "$t:require_subs_hint",
-      "key": "requireSubs",
-      "kind": "text",
-      "label": "$t:require_subs_label"
-    },
-    {
-      "default": "",
       "hint": "$t:query_replace_hint",
       "key": "queryReplace",
       "kind": "text",
       "label": "$t:query_replace_label"
-    },
-    {
-      "default": "",
-      "hint": "$t:exclude_regex_hint",
-      "key": "excludeRegex",
-      "kind": "text",
-      "label": "$t:exclude_regex_label"
     },
     {
       "default": 25,
