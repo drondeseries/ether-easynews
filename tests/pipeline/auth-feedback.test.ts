@@ -9,7 +9,7 @@ import { fixtureText, isSearch, movieRequest } from "../helpers/easynews.ts";
 
 const plugin = await import(PLUGIN_PATH);
 const MARKER = "__ETHER_FAULT__";
-const REJECTED = "Easynews rejected the username or password.";
+const REJECTED = "Easynews refused the login (HTTP 401 or 403). Check the username and password, and that the account is active.";
 
 let fake: FakeEther;
 let mode: "401" | "403" | "500" | "timeout" | "ok";
@@ -77,14 +77,71 @@ test("auth: changing the username forgets the old rejection", () => {
   mode = "401";
   press();
   fake.settings.username = "someone-else";
+  plugin.handle({ method: "POST", path: "/ether/configure", body: { username: "someone-else" } });
   assert.equal(health().status, "ok");
 });
 
-test("auth: the stored flag does not contain the login", () => {
+test("auth: the stored flag holds nothing derived from the login", () => {
+  const realNow = Date.now;
+  Date.now = () => 1700000000000;
+  try {
+    const stored = (password: string, user: string) => {
+      fake = installFakeEther({ route, password, settings: { username: user } });
+      mode = "401";
+      press();
+      return JSON.stringify([...fake.kv.entries()].filter(([k]) => String(k).includes("auth_failed")));
+    };
+    const one = stored("test-password", "tester");
+    assert.ok(one.includes("auth_failed"), "the flag is stored");
+    assert.ok(!one.includes("tester") && !one.includes("test-password"));
+    assert.equal(stored("another-password", "tester"), one, "same value for another password");
+    assert.equal(stored("test-password", "someone-else"), one, "same value for another username");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("auth: a password-only change clears it", () => {
   mode = "401";
   press();
-  const stored = JSON.stringify([...fake.kv.entries()]);
-  assert.ok(!stored.includes("tester") && !stored.includes("test-password"));
+  assert.equal(health().status, "attention");
+  (globalThis as any).ether.secret.get = () => "new-password";
+  plugin.handle({ method: "POST", path: "/ether/configure", body: { username: "tester" } });
+  assert.equal(health().status, "ok");
+});
+
+test("auth: saving settings that fail validation keeps it", () => {
+  mode = "401";
+  press();
+  plugin.handle({ method: "POST", path: "/ether/configure", body: { maxPages: 9 } });
+  assert.equal(health().status, "attention");
+});
+
+test("auth: a 401 on the multi-query path sets it, a 2xx clears it", () => {
+  for (const m of ["401", "403"] as const) {
+    fake = installFakeEther({ route, settings: { extraTerms: "WEB-DL" } });
+    mode = m;
+    plugin.handle(movieRequest("Blue Harbor " + ++n));
+    assert.ok(fake.requests.length >= 2, "expected a fan-out");
+    assert.deepEqual(health(), { status: "attention", reason: REJECTED }, m);
+    mode = "ok";
+    plugin.handle(movieRequest("Blue Harbor " + ++n));
+    assert.equal(health().status, "ok");
+  }
+});
+
+test("auth: empty settings on a fresh install say not configured, never refused", () => {
+  fake = installFakeEther({ route, password: "", settings: { username: "" } });
+  const h = health();
+  assert.equal(h.status, "attention");
+  assert.ok(!h.reason.includes("refused"));
+  assert.ok(!tile());
+});
+
+test("auth: a 5xx in Test does not set it", () => {
+  mode = "500";
+  plugin.handle({ method: "POST", path: "/ether/test" });
+  assert.equal(health().status, "ok");
 });
 
 test("auth: a rejected Test sets it, a good Test clears it", () => {

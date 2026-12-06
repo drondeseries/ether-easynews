@@ -1162,25 +1162,23 @@ function fanoutResponse(entry: FetchManyEntry | undefined): { status: number; bo
   return null;
 }
 
-// Bad-credentials memory: set when Easynews answers 401/403 to a real call,
-// cleared by the next good answer. It stores only a short fingerprint of the
-// login, so a changed username or password makes the old failure irrelevant.
+// Bad-credentials memory: set when Easynews answers 401/403 to a real call.
+// The KV entry holds only a timestamp. Nothing derived from the username or
+// password is stored (plugin KV is not sealed, so even a hash would be an
+// offline guess oracle). Because of that it cannot tell a changed login from
+// the old one, so it is cleared explicitly: in /ether/configure (the host
+// calls it when settings are saved and when the runtime starts), on any 2xx
+// search answer and on a good Test. Limit: a search answered from the cache
+// makes no Easynews call, so it neither sets nor clears the flag; the next
+// uncached search, a Test, or a settings save does.
 const AUTH_FAILED_KEY = "auth_failed";
-const AUTH_FAILED_MESSAGE = "Easynews rejected the username or password.";
+const AUTH_FAILED_MESSAGE =
+  "Easynews refused the login (HTTP 401 or 403). Check the username and password, and that the account is active.";
 const TIMEOUT_MESSAGE = "Easynews did not answer in time; try again.";
 
-function authFingerprint(auth: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < auth.length; i++) {
-    h ^= auth.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h.toString(16);
-}
-
-function markAuthFailed(auth: string): void {
+function markAuthFailed(): void {
   try {
-    ether.kv.put(AUTH_FAILED_KEY, authFingerprint(auth));
+    ether.kv.put(AUTH_FAILED_KEY, String(Date.now()));
   } catch {
     // Non-fatal.
   }
@@ -1194,9 +1192,9 @@ function clearAuthFailed(): void {
   }
 }
 
-function authFailedFor(auth: string): boolean {
+function authFailedFlag(): boolean {
   try {
-    return ether.kv.get(AUTH_FAILED_KEY) === authFingerprint(auth);
+    return Boolean(ether.kv.get(AUTH_FAILED_KEY));
   } catch {
     return false;
   }
@@ -1244,8 +1242,8 @@ function fetchEasynewsQueries(
     }
     if (resp) {
       if (resp.status === 401 || resp.status === 403) {
-        markAuthFailed(auth);
-        if (!haveCached) throw { status: 502, code: "auth", message: "Easynews rejected the configured username or password." };
+        markAuthFailed();
+        if (!haveCached) throw { status: 502, code: "auth", message: AUTH_FAILED_MESSAGE };
       } else if (resp.status === 429) {
         if (!haveCached) throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
       } else if (resp.status < 200 || resp.status >= 300) {
@@ -1271,7 +1269,7 @@ function fetchEasynewsQueries(
       }
       if (resp.status === 401 || resp.status === 403) {
         authErr = true;
-        markAuthFailed(auth);
+        markAuthFailed();
         continue;
       }
       if (resp.status === 429) {
@@ -1292,7 +1290,7 @@ function fetchEasynewsQueries(
       }
     }
     if (out.length === 0) {
-      if (authErr) throw { status: 502, code: "auth", message: "Easynews rejected the configured username or password." };
+      if (authErr) throw { status: 502, code: "auth", message: AUTH_FAILED_MESSAGE };
       if (rateLimited) throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
       // Match the single-request path: when every request failed, report the
       // outage instead of an empty result.
@@ -2066,6 +2064,9 @@ function handleConfigure(req: Request) {
       }
     }
   }
+  // New settings: forget an old refused-login flag (nothing in it says which
+  // login it was for). The next search or Test sets it again if still refused.
+  if (Object.keys(errors).length === 0) clearAuthFailed();
   return { status: 200, body: { errors } };
 }
 
@@ -2081,7 +2082,7 @@ function handleHealth() {
       },
     };
   }
-  if (authFailedFor(authHeader(settings.username, password))) {
+  if (authFailedFlag()) {
     return { status: 200, body: { status: "attention", reason: AUTH_FAILED_MESSAGE } };
   }
   return { status: 200, body: { status: "ok", reason: "" } };
@@ -2307,7 +2308,7 @@ function handleTest() {
   try {
     const r1 = ether.http.fetch({ method: "GET", url: `${EASYNEWS_BASE}/2.0/`, headers, timeoutMs: 8000 });
     if (r1.status === 401 || r1.status === 403) {
-      markAuthFailed(auth);
+      markAuthFailed();
       return { status: 200, body: { ok: false, message: AUTH_FAILED_MESSAGE } };
     }
     if (r1.status < 200 || r1.status >= 300) {
@@ -2644,7 +2645,7 @@ function handleOverview() {
   const settings = readSettings();
   const overviewPassword = readPassword();
   const hasCreds = Boolean(settings.username && overviewPassword);
-  const authFailed = hasCreds && authFailedFor(authHeader(settings.username, overviewPassword));
+  const authFailed = hasCreds && authFailedFlag();
   const activeFilters = [
     settings.discardLowQuality ? "TRaSH filter" : "",
     settings.strictMatch ? "Strict match" : "",
