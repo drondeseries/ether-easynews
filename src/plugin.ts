@@ -1564,18 +1564,7 @@ function episodeMarkerIndex(text: string): number {
   return best;
 }
 
-function filterAndMapPayloads(
-  payloads: SearchPayload[],
-  settings: EasynewsSettings,
-  queryMeta: ReleaseMarkers,
-  queryTokens: Set<string>,
-  strictPhrase: string,
-  yearCtx?: YearContext,
-): MappedCandidate[] {
-  const ctx = yearCtx || yearContextFromPhrase(strictPhrase, queryMeta.year);
-  const minBytes = settings.minSizeMb * 1024 * 1024;
-  const found = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
-
+function queryTokenSets(queryMeta: ReleaseMarkers, queryTokens: Set<string>, strictPhrase: string) {
   const subsetTokens = new Set(queryTokens);
   let episodeTokensRemoved = false;
   if (queryMeta.season !== undefined && queryMeta.episode !== undefined) {
@@ -1589,6 +1578,76 @@ function filterAndMapPayloads(
   // With an apostrophe in the request, the split spelling ("don t") also counts.
   const altTokens = queryTokens.size > 0 && /['\u2019`]/.test(strictPhrase) ? new Set(tokenize(strictPhrase.replace(/['\u2019`]/g, " "))) : null;
   if (altTokens && episodeTokensRemoved) for (const t of altTokens) if (/^s\d{1,2}e\d{1,4}$/.test(t)) altTokens.delete(t);
+  return { subsetTokens, episodeTokensRemoved, altTokens };
+}
+
+function hasJunkTag(title: string, ctx: YearContext, queryTokens: Set<string>): boolean {
+  // Every junk match counts: a searched word ("Cam") must not hide a real tag after it ("TS").
+  // A match after the release year is a tag when the same word already sits in the title part before it.
+  const yearAt = releaseYear(title, ctx)?.index ?? -1;
+  const titleToks = new Set(yearAt > 0 ? tokenize(title.slice(0, yearAt)) : []);
+  let junk = false;
+  for (const tm of title.matchAll(TRASH_REJECTION_GLOBAL_RE)) {
+    const afterYear = yearAt >= 0 && (tm.index ?? 0) > yearAt && tokenize(tm[0]).every((p) => titleToks.has(p));
+    if (afterYear || !junkWordSearched(tm[0].toLowerCase(), queryTokens)) {
+      junk = true;
+      break;
+    }
+  }
+  return junk;
+}
+
+function markersMismatch(title: string, titleMeta: ReleaseMarkers, queryMeta: ReleaseMarkers, ctx: YearContext): boolean {
+  // An air year after the episode marker is not the show's year.
+  let relYear = titleMeta.year;
+  if (relYear !== undefined && queryMeta.season !== undefined) {
+    const mi = episodeMarkerIndex(title);
+    if (mi >= 0) relYear = releaseYear(title.slice(0, mi), ctx)?.year;
+  }
+  if (queryMeta.year && relYear && queryMeta.year !== relYear) return true;
+  if (queryMeta.season !== undefined && titleMeta.season !== undefined && queryMeta.season !== titleMeta.season) return true;
+  if (queryMeta.episode !== undefined && titleMeta.episode !== undefined && queryMeta.episode !== titleMeta.episode) {
+    if (!titleMeta.episodes || !titleMeta.episodes.includes(queryMeta.episode)) return true;
+  }
+  return false;
+}
+
+function tokensMismatch(
+  title: string,
+  titleMeta: ReleaseMarkers,
+  queryMeta: ReleaseMarkers,
+  queryTokens: Set<string>,
+  subsetTokens: Set<string>,
+  episodeTokensRemoved: boolean,
+  altTokens: Set<string> | null,
+): boolean {
+  const titleToks = new Set(tokenize(title));
+  const baseTokens = episodeTokensRemoved ? subsetTokens : queryTokens;
+  const tokenSets = altTokens ? [baseTokens, altTokens] : [baseTokens];
+  if (!tokenSets.some((ts) => isTokenSubset(ts, titleToks))) return true;
+  if (episodeTokensRemoved) {
+    // The literal sNNeNN token is replaced by parsed markers, so other
+    // spellings (S01E01E02, 1x03, S01.E03) match, but only the same season
+    // and an episode the title really lists.
+    if (titleMeta.season !== queryMeta.season || titleMeta.episode === undefined) return true;
+    if (titleMeta.episode !== queryMeta.episode && !(titleMeta.episodes && titleMeta.episodes.includes(queryMeta.episode!))) return true;
+  }
+  return false;
+}
+
+function filterAndMapPayloads(
+  payloads: SearchPayload[],
+  settings: EasynewsSettings,
+  queryMeta: ReleaseMarkers,
+  queryTokens: Set<string>,
+  strictPhrase: string,
+  yearCtx?: YearContext,
+): MappedCandidate[] {
+  const ctx = yearCtx || yearContextFromPhrase(strictPhrase, queryMeta.year);
+  const minBytes = settings.minSizeMb * 1024 * 1024;
+  const found = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
+
+  const { subsetTokens, episodeTokensRemoved, altTokens } = queryTokenSets(queryMeta, queryTokens, strictPhrase);
 
   for (const payload of payloads) {
     for (const row of payload.rows) {
@@ -1610,49 +1669,13 @@ function filterAndMapPayloads(
       const quality = extractQuality(title, row.fullres);
       const titleMeta = extractReleaseMarkers(title, quality, ctx);
 
-      if (settings.discardLowQuality) {
-        // Every junk match counts: a searched word ("Cam") must not hide a real tag after it ("TS").
-        // A match after the release year is a tag when the same word already sits in the title part before it.
-        const yearAt = releaseYear(title, ctx)?.index ?? -1;
-        const titleToks = new Set(yearAt > 0 ? tokenize(title.slice(0, yearAt)) : []);
-        let junk = false;
-        for (const tm of title.matchAll(TRASH_REJECTION_GLOBAL_RE)) {
-          const afterYear = yearAt >= 0 && (tm.index ?? 0) > yearAt && tokenize(tm[0]).every((p) => titleToks.has(p));
-          if (afterYear || !junkWordSearched(tm[0].toLowerCase(), queryTokens)) {
-            junk = true;
-            break;
-          }
-        }
-        if (junk) continue;
-      }
+      if (settings.discardLowQuality && hasJunkTag(title, ctx, queryTokens)) continue;
 
       if (!matchesTitle(title, strictPhrase, ctx)) continue;
 
-      // An air year after the episode marker is not the show's year.
-      let relYear = titleMeta.year;
-      if (relYear !== undefined && queryMeta.season !== undefined) {
-        const mi = episodeMarkerIndex(title);
-        if (mi >= 0) relYear = releaseYear(title.slice(0, mi), ctx)?.year;
-      }
-      if (queryMeta.year && relYear && queryMeta.year !== relYear) continue;
-      if (queryMeta.season !== undefined && titleMeta.season !== undefined && queryMeta.season !== titleMeta.season) continue;
-      if (queryMeta.episode !== undefined && titleMeta.episode !== undefined && queryMeta.episode !== titleMeta.episode) {
-        if (!titleMeta.episodes || !titleMeta.episodes.includes(queryMeta.episode)) continue;
-      }
+      if (markersMismatch(title, titleMeta, queryMeta, ctx)) continue;
 
-      if (queryTokens.size > 0) {
-        const titleToks = new Set(tokenize(title));
-        const baseTokens = episodeTokensRemoved ? subsetTokens : queryTokens;
-        const tokenSets = altTokens ? [baseTokens, altTokens] : [baseTokens];
-        if (!tokenSets.some((ts) => isTokenSubset(ts, titleToks))) continue;
-        if (episodeTokensRemoved) {
-          // The literal sNNeNN token is replaced by parsed markers, so other
-          // spellings (S01E01E02, 1x03, S01.E03) match, but only the same season
-          // and an episode the title really lists.
-          if (titleMeta.season !== queryMeta.season || titleMeta.episode === undefined) continue;
-          if (titleMeta.episode !== queryMeta.episode && !(titleMeta.episodes && titleMeta.episodes.includes(queryMeta.episode!))) continue;
-        }
-      }
+      if (queryTokens.size > 0 && tokensMismatch(title, titleMeta, queryMeta, queryTokens, subsetTokens, episodeTokensRemoved, altTokens)) continue;
 
       const postedEpoch = coerceEpoch(row.posted);
       const candidate: MappedCandidate = {
@@ -2120,19 +2143,7 @@ function handleOpen(req: Request) {
   };
 }
 
-function handleStream(req: Request) {
-  const parsed = parseStreamRequest(req);
-  if (!parsed) return { status: 200, body: { streams: [] } };
-
-  const settings = readSettings();
-  const password = readPassword();
-  if (!settings.username || !password || !parsed.title) {
-    return { status: 200, body: { streams: [] } };
-  }
-  if (parsed.isPack && settings.ignoreSeasonPacks) {
-    return { status: 200, body: { streams: [] } };
-  }
-
+function streamQuerySuffix(parsed: ParsedRequest): string {
   const extraParts: string[] = [];
   if (parsed.mediaType === "movie") {
     if (parsed.year && !parsed.title.includes(String(parsed.year))) {
@@ -2154,8 +2165,10 @@ function handleStream(req: Request) {
     }
   }
 
-  const suffix = extraParts.length > 0 ? " " + extraParts.join(" ") : "";
-  const rawQuery = (parsed.title + suffix).trim();
+  return extraParts.length > 0 ? " " + extraParts.join(" ") : "";
+}
+
+function streamQueryContext(parsed: ParsedRequest, rawQuery: string) {
   const queryTokens = new Set(tokenize(rawQuery));
   const queryMeta = extractReleaseMarkers(rawQuery);
   // Year-like numbers in the title are the title's own ("Wonder Woman 1984",
@@ -2166,9 +2179,10 @@ function handleStream(req: Request) {
   if (parsed.countries) yearCtx.countries = parsed.countries;
   if (parsed.season !== undefined) queryMeta.season = parsed.season;
   if (parsed.episode !== undefined) queryMeta.episode = parsed.episode;
+  return { queryTokens, queryMeta, yearCtx };
+}
 
-  const qOut = buildOutboundQuery(parsed.title, suffix, settings);
-
+function streamQueriesToRun(parsed: ParsedRequest, suffix: string, settings: EasynewsSettings, qOut: string): string[] {
   const queriesToRun = [qOut];
   if (
     parsed.mediaType === "series" &&
@@ -2179,6 +2193,72 @@ function handleStream(req: Request) {
     const yearQ = buildOutboundQuery(parsed.title, `${suffix} ${parsed.year}`, settings);
     if (yearQ && !queriesToRun.includes(yearQ)) queriesToRun.push(yearQ);
   }
+  return queriesToRun;
+}
+
+function streamSearchError(e: unknown) {
+  const err = e as { status?: number; code?: string; message?: string; retryAfterSeconds?: number };
+  if (isTimeoutFault(err)) {
+    return {
+      status: 504,
+      body: { error: { code: "upstream_unavailable", message: "Easynews did not answer in time; try again." } },
+    };
+  }
+  if (err && err.code) {
+    return {
+      status: err.status || 502,
+      body: {
+        error: {
+          code: err.code,
+          message: cleanErrorMessage(err.message, "Easynews search failed."),
+          ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
+        },
+      },
+    };
+  }
+  return {
+    status: 502,
+    body: { error: { code: "upstream_unavailable", message: "Easynews search failed." } },
+  };
+}
+
+function streamEntries(capped: MappedCandidate[], batchKey: string) {
+  return capped.map((c, idx) => {
+    const compactTitle = [c.quality, formatBytes(c.size)].filter(Boolean).join(" · ") || c.title;
+    return {
+      name: "Easynews",
+      title: compactTitle,
+      ether: {
+        id: `${batchKey}_${idx}`,
+        lazy: true,
+        releaseName: c.title,
+        ...(c.size > 0 ? { size: c.size } : {}),
+        ...(c.languages.length > 0 ? { languages: c.languages } : {}),
+      },
+    };
+  });
+}
+
+function handleStream(req: Request) {
+  const parsed = parseStreamRequest(req);
+  if (!parsed) return { status: 200, body: { streams: [] } };
+
+  const settings = readSettings();
+  const password = readPassword();
+  if (!settings.username || !password || !parsed.title) {
+    return { status: 200, body: { streams: [] } };
+  }
+  if (parsed.isPack && settings.ignoreSeasonPacks) {
+    return { status: 200, body: { streams: [] } };
+  }
+
+  const suffix = streamQuerySuffix(parsed);
+  const rawQuery = (parsed.title + suffix).trim();
+  const { queryTokens, queryMeta, yearCtx } = streamQueryContext(parsed, rawQuery);
+
+  const qOut = buildOutboundQuery(parsed.title, suffix, settings);
+
+  const queriesToRun = streamQueriesToRun(parsed, suffix, settings, qOut);
 
   const auth = authHeader(settings.username, password);
   const timeoutMs = callBudgetTimeoutMs(10000);
@@ -2189,29 +2269,7 @@ function handleStream(req: Request) {
     const payloads = fetched.map((f) => f.payload);
     candidates = filterAndMapPayloads(payloads, settings, queryMeta, queryTokens, rawQuery, yearCtx);
   } catch (e: unknown) {
-    const err = e as { status?: number; code?: string; message?: string; retryAfterSeconds?: number };
-    if (isTimeoutFault(err)) {
-      return {
-        status: 504,
-        body: { error: { code: "upstream_unavailable", message: "Easynews did not answer in time; try again." } },
-      };
-    }
-    if (err && err.code) {
-      return {
-        status: err.status || 502,
-        body: {
-          error: {
-            code: err.code,
-            message: cleanErrorMessage(err.message, "Easynews search failed."),
-            ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
-          },
-        },
-      };
-    }
-    return {
-      status: 502,
-      body: { error: { code: "upstream_unavailable", message: "Easynews search failed." } },
-    };
+    return streamSearchError(e);
   }
 
   // The main search answered but nothing matched: try other phrasings while
@@ -2240,20 +2298,7 @@ function handleStream(req: Request) {
     };
   }
 
-  const streams = capped.map((c, idx) => {
-    const compactTitle = [c.quality, formatBytes(c.size)].filter(Boolean).join(" · ") || c.title;
-    return {
-      name: "Easynews",
-      title: compactTitle,
-      ether: {
-        id: `${batchKey}_${idx}`,
-        lazy: true,
-        releaseName: c.title,
-        ...(c.size > 0 ? { size: c.size } : {}),
-        ...(c.languages.length > 0 ? { languages: c.languages } : {}),
-      },
-    };
-  });
+  const streams = streamEntries(capped, batchKey);
 
   return { status: 200, body: { streams } };
 }
@@ -2359,12 +2404,8 @@ function handleTestSearch(req: Request) {
   }
 }
 
-function handleOverview() {
-  const settings = readSettings();
-  const overviewPassword = readPassword();
-  const hasCreds = Boolean(settings.username && overviewPassword);
-  const authFailed = hasCreds && authFailedFlag();
-  const activeFilters = [
+function describeActiveFilters(settings: EasynewsSettings): string {
+  return [
     settings.discardLowQuality ? "TRaSH filter" : "",
     settings.stripStopwords ? "Strip stopwords" : "",
     settings.dedupKeepNewest ? "Keep newest dupes" : "",
@@ -2372,7 +2413,9 @@ function handleOverview() {
     settings.minSizeMb > 0 ? `Min ${settings.minSizeMb} MB` : "",
     settings.minDurationSec > 0 ? `Min ${settings.minDurationSec}s` : "",
   ].filter(Boolean).join(", ") || "None";
+}
 
+function readLastTestSearch(): SavedTestSearch | null {
   let last: SavedTestSearch | null = null;
   try {
     const raw = ether.kv.get("last_test_search");
@@ -2380,7 +2423,10 @@ function handleOverview() {
   } catch {
     last = null;
   }
+  return last;
+}
 
+function summarizeTestSearch(last: SavedTestSearch | null): string {
   let searchSummary = "Enter a movie or episode query above and click Run search.";
   if (last) {
     if (last.error) {
@@ -2391,79 +2437,94 @@ function handleOverview() {
       searchSummary = `Query "${last.query}" -> "${last.outboundQuery}" (${mode}${fb}): ${last.matchedCount} matches from ${last.rawCount} Easynews hits in ${last.durationMs} ms.`;
     }
   }
+  return searchSummary;
+}
+
+function overviewSpec(hasCreds: boolean, authFailed: boolean) {
+  return {
+    specVersion: 1,
+    layout: "detail",
+    header: [
+      {
+        kind: "page-header",
+        title: "$t:page_label",
+        description: "$t:summary",
+      },
+    ],
+    body: [
+      {
+        kind: "panel",
+        title: "$t:search_test_panel",
+        blocks: [
+          {
+            kind: "widget",
+            widget: "ether.settingsForm",
+            props: {
+              groups: { $: "searchGroups" },
+              values: { $: "searchValues" },
+              action: "testSearch",
+              submitLabel: "$t:run_search",
+            },
+          },
+        ],
+      },
+      {
+        kind: "panel",
+        title: "$t:results_panel",
+        blocks: [
+          { kind: "text", content: { $: "searchSummary" } },
+          {
+            kind: "table",
+            variant: "app",
+            rows: { $: "results" },
+            rowKey: { $: "id" },
+            empty: { title: "$t:empty_title", description: "$t:empty_desc" },
+            columns: [
+              { header: "$t:col_release", cell: { kind: "text", field: { $: "release" } } },
+              { header: "$t:col_quality", cell: { kind: "badge", field: { $: "quality" }, variant: "secondary" } },
+              { header: "$t:col_video", cell: { kind: "text", field: { $: "video" } } },
+              { header: "$t:col_size", align: "right", cell: { kind: "text", field: { $: "size" } } },
+              { header: "$t:col_duration", align: "right", cell: { kind: "text", field: { $: "duration" } } },
+              { header: "$t:col_audio", cell: { kind: "text", field: { $: "languages" } } },
+              { header: "$t:col_subs", cell: { kind: "text", field: { $: "subs" } } },
+            ],
+          },
+        ],
+      },
+      {
+        kind: "stat-tile",
+        iconKey: "search",
+        accent: hasCreds && !authFailed ? "primary" : "warning",
+        label: "$t:account_status",
+        value: authFailed ? "$t:status_auth_failed" : hasCreds ? "$t:status_configured" : "$t:status_attention",
+      },
+      {
+        kind: "panel",
+        title: "$t:search_config",
+        blocks: [
+          { kind: "text", content: { $: "endpoint" } },
+          { kind: "text", content: { $: "sortOrder" } },
+          { kind: "text", content: { $: "activeFilters" } },
+        ],
+      },
+    ],
+  };
+}
+
+function handleOverview() {
+  const settings = readSettings();
+  const overviewPassword = readPassword();
+  const hasCreds = Boolean(settings.username && overviewPassword);
+  const authFailed = hasCreds && authFailedFlag();
+  const activeFilters = describeActiveFilters(settings);
+  const last = readLastTestSearch();
+  const searchSummary = summarizeTestSearch(last);
 
   return {
     status: 200,
     body: {
       title: "$t:page_label",
-      spec: {
-        specVersion: 1,
-        layout: "detail",
-        header: [
-          {
-            kind: "page-header",
-            title: "$t:page_label",
-            description: "$t:summary",
-          },
-        ],
-        body: [
-          {
-            kind: "panel",
-            title: "$t:search_test_panel",
-            blocks: [
-              {
-                kind: "widget",
-                widget: "ether.settingsForm",
-                props: {
-                  groups: { $: "searchGroups" },
-                  values: { $: "searchValues" },
-                  action: "testSearch",
-                  submitLabel: "$t:run_search",
-                },
-              },
-            ],
-          },
-          {
-            kind: "panel",
-            title: "$t:results_panel",
-            blocks: [
-              { kind: "text", content: { $: "searchSummary" } },
-              {
-                kind: "table",
-                variant: "app",
-                rows: { $: "results" },
-                rowKey: { $: "id" },
-                empty: { title: "$t:empty_title", description: "$t:empty_desc" },
-                columns: [
-                  { header: "$t:col_release", cell: { kind: "text", field: { $: "release" } } },
-                  { header: "$t:col_quality", cell: { kind: "badge", field: { $: "quality" }, variant: "secondary" } },
-                  { header: "$t:col_video", cell: { kind: "text", field: { $: "video" } } },
-                  { header: "$t:col_size", align: "right", cell: { kind: "text", field: { $: "size" } } },
-                  { header: "$t:col_duration", align: "right", cell: { kind: "text", field: { $: "duration" } } },
-                  { header: "$t:col_audio", cell: { kind: "text", field: { $: "languages" } } },
-                  { header: "$t:col_subs", cell: { kind: "text", field: { $: "subs" } } },
-                ],
-              },
-            ],
-          },
-          {
-            kind: "stat-tile",
-            iconKey: "search",
-            accent: hasCreds && !authFailed ? "primary" : "warning",
-            label: "$t:account_status",
-            value: authFailed ? "$t:status_auth_failed" : hasCreds ? "$t:status_configured" : "$t:status_attention",
-          },
-          {
-            kind: "panel",
-            title: "$t:search_config",
-            blocks: [
-              { kind: "text", content: { $: "endpoint" } },
-              { kind: "text", content: { $: "sortOrder" } },
-              { kind: "text", content: { $: "activeFilters" } },
-            ],
-          },
-        ],
-      },
+      spec: overviewSpec(hasCreds, authFailed),
       data: {
         searchGroups: [
           {
