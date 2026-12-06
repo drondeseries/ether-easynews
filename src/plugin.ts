@@ -1747,6 +1747,13 @@ function sortCandidates(candidates: MappedCandidate[], sortOrder: EasynewsSettin
   return candidates;
 }
 
+// A junk word counts as searched only when every word of it is a whole query token
+// ("hd-cam" needs "hd" and "cam"); a substring such as "ts" inside "cats" does not count.
+function junkWordSearched(word: string, queryTokens: Set<string>): boolean {
+  const parts = tokenize(word);
+  return parts.length > 0 && parts.every((p) => queryTokens.has(p));
+}
+
 function filterAndMapPayloads(
   payloads: SearchPayload[],
   settings: EasynewsSettings,
@@ -1806,14 +1813,7 @@ function filterAndMapPayloads(
         const tm = TRASH_REJECTION_RE.exec(title);
         if (tm) {
           const word = tm[0].toLowerCase();
-          let searched = false;
-          for (const t of queryTokens) {
-            if (t.includes(word) || word.includes(t)) {
-              searched = true;
-              break;
-            }
-          }
-          if (!searched) continue;
+          if (!junkWordSearched(word, queryTokens)) continue;
         }
       }
 
@@ -1821,14 +1821,7 @@ function filterAndMapPayloads(
         const cm = customExclude.exec(title);
         if (cm) {
           const word = cm[0].toLowerCase();
-          let searched = false;
-          for (const t of queryTokens) {
-            if (t.includes(word) || word.includes(t)) {
-              searched = true;
-              break;
-            }
-          }
-          if (!searched) continue;
+          if (!junkWordSearched(word, queryTokens)) continue;
         }
       }
 
