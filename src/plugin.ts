@@ -73,6 +73,8 @@ const VIDEO_EXTS = new Set([
 ]);
 const ADV_FILE_EXTS = "m4v,3gp,mov,divx,xvid,wmv,avi,mpg,mpeg,mp4,mkv,avc,flv,webm";
 const STOPWORDS = new Set(["the", "a", "an", "and", "of", "in", "for", "on"]);
+// Country/region tags that releases of a show put straight after the title ("The.Office.US.S05E10").
+const COUNTRY_TAGS = new Set(["us", "uk", "au", "nz", "ca"]);
 const NOISE_WORDS = new Set(["remastered", "extended", "uncut", "director", "cut", "special", "edition", "imax"]);
 
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -1530,6 +1532,14 @@ function parseTorrentTitle(title: string, ctx?: YearContext): { title: string; y
   return { title: clean, year };
 }
 
+// Drops one country tag that sits directly after the full requested title.
+function withoutCountryTag(titleWords: string[], queryWords: string[]): string[] {
+  const at = queryWords.length;
+  if (titleWords.length <= at || !COUNTRY_TAGS.has(titleWords[at])) return titleWords;
+  if (!queryWords.every((w, i) => titleWords[i] === w)) return titleWords;
+  return titleWords.slice(0, at).concat(titleWords.slice(at + 1));
+}
+
 function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: YearContext): boolean {
   if (!query) return true;
   // A release may spell the apostrophe as a separator ("Don.t.Look.Up"): also
@@ -1552,8 +1562,8 @@ function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: Y
       if (titleBeforeSe === mainQuery) return true;
       const titleNoYear = withoutReleaseYears(titleBeforeSe, ctx);
       if (titleNoYear === mainQuery) return true;
-      const titleWords = titleNoYear.split(/\s+/).filter(Boolean);
       const queryWords = mainQuery.split(/\s+/).filter(Boolean);
+      const titleWords = withoutCountryTag(titleNoYear.split(/\s+/).filter(Boolean), queryWords);
       if (titleWords.length > queryWords.length) {
         const extra = titleWords.filter((w) => !queryWords.includes(w));
         if (!extra.every((w) => NOISE_WORDS.has(w))) return false;

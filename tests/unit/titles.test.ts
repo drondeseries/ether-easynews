@@ -106,3 +106,30 @@ test("matchesTitle: a movie year one off matches, two off does not; apostrophe s
   assert.equal(I.matchesTitle("Don.t.Look.Up.2021.mkv", "Don’t Look Up 2021", true), true);
   assert.equal(I.matchesTitle("Don.t.Look.Down.2021.mkv", "Don't Look Up 2021", true), false);
 });
+
+// S9 / N2: a country tag directly after the full title, before the episode marker.
+const countryCases: Array<[string, string, boolean]> = [
+  ["The.Office.US.S05E10.1080p.WEB.mkv", "The Office S05E10", true],
+  ["Shameless.US.S01E01.720p.HDTV.mkv", "Shameless S01E01", true],
+  ["The.Office.UK.S01E01.mkv", "The Office S01E01", true],
+  ["The.Office.US.2005.S05E10.mkv", "The Office S05E10", true],
+  ["The.Office.S05E10.mkv", "The Office S05E10", true],
+  ["The.Office.US.S05E10.mkv", "The Office US S05E10", true],
+  ["The.Office.S05E10.mkv", "The Office US S05E10", false],
+  ["The.Office.Christmas.Special.S05E10.mkv", "The Office S05E10", false],
+  ["Shameless.Hall.of.Shame.S01E01.mkv", "Shameless S01E01", false],
+  ["The.Office.US.Christmas.S05E10.mkv", "The Office S05E10", false],
+  ["The.Office.XX.S05E10.mkv", "The Office S05E10", false],
+  ["Us.2019.1080p.BluRay.mkv", "Us", true],
+  ["Us.And.Them.2019.1080p.mkv", "Us", false],
+  ["The.Offices.S05E10.mkv", "The Office S05E10", false],
+];
+for (const [title, query, want] of countryCases) {
+  test(`matchesTitle strict country tag: ${title} vs "${query}" -> ${want}`, () => {
+    assert.equal(I.matchesTitle(title, query, true), want);
+  });
+}
+test("matchesTitle strict: request 'Us' 2019 with its year", () => {
+  assert.equal(I.matchesTitle("Us.2019.1080p.BluRay.mkv", "Us 2019", true), true);
+  assert.equal(I.matchesTitle("Us.And.Them.2019.1080p.mkv", "Us 2019", true), false);
+});
