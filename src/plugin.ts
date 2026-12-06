@@ -1342,13 +1342,21 @@ function dropLeadingArticle(text: string): string {
   return text.replace(/^(?:the|an|a)\s+(?=\S)/, "");
 }
 
+// A typed query may end in a resolution tag ("Blade Runner 2049 2017 1080p");
+// that is a quality, not part of the title. Never leaves the text empty.
+const QUERY_QUALITY_WORD_RE = /^(?:(?:2160|1440|1080|720|480|360)[pi]|4k|uhd|fhd)$/;
+function withoutQualityWords(text: string): string {
+  const kept = text.split(/\s+/).filter((w) => !QUERY_QUALITY_WORD_RE.test(w));
+  return kept.length > 0 ? kept.join(" ") : text;
+}
+
 function matchesTitle(title: string, query: string, yearCtx?: YearContext): boolean {
   if (!query) return true;
   // A release may spell the apostrophe as a separator ("Don.t.Look.Up"): also
   // try the request with each apostrophe replaced by a space.
   if (/['\u2019`]/.test(query) && matchesTitle(title, query.replace(/['\u2019`]/g, " "), yearCtx)) return true;
   const ctx = yearCtx || yearContextFromPhrase(query);
-  const sQuery = sanitizeTitle(query);
+  const sQuery = withoutQualityWords(sanitizeTitle(query));
   const sTitle = sanitizeTitle(title);
   // Match complete episode markers before the season-only fallback, so S01E01
   // is never treated as a bare S01 marker when extracting the series title.

@@ -187,3 +187,10 @@ test("matchesTitle: a leading article may be missing on either side of an episod
   assert.equal(I.matchesTitle("Fear.the.Walking.Dead.S01E01.mkv", "Walking Dead S01E01"), false);
   assert.equal(I.matchesTitle("The.Walking.Dead.World.Beyond.S01E01.mkv", "Walking Dead S01E01"), false);
 });
+
+test("matchesTitle: a resolution tag in a typed query is not part of the title", () => {
+  assert.equal(I.matchesTitle("Blade.Runner.2049.2017.1080p.BluRay.x264.mkv", "Blade Runner 2049 2017 1080p"), true);
+  assert.equal(I.matchesTitle("Blade.Runner.2049.2017.2160p.UHD.mkv", "Blade Runner 2049 2017 4K"), true);
+  assert.equal(I.matchesTitle("Blade.Runner.1982.Final.Cut.1080p.mkv", "Blade Runner 2049 2017 1080p"), false);
+  assert.equal(I.matchesTitle("Blade.Runner.2049.2017.1080p.mkv", "Blade Runner 2049"), true);
+});
