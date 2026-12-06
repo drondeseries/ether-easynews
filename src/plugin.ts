@@ -2120,19 +2120,7 @@ function handleOpen(req: Request) {
   };
 }
 
-function handleStream(req: Request) {
-  const parsed = parseStreamRequest(req);
-  if (!parsed) return { status: 200, body: { streams: [] } };
-
-  const settings = readSettings();
-  const password = readPassword();
-  if (!settings.username || !password || !parsed.title) {
-    return { status: 200, body: { streams: [] } };
-  }
-  if (parsed.isPack && settings.ignoreSeasonPacks) {
-    return { status: 200, body: { streams: [] } };
-  }
-
+function streamQuerySuffix(parsed: ParsedRequest): string {
   const extraParts: string[] = [];
   if (parsed.mediaType === "movie") {
     if (parsed.year && !parsed.title.includes(String(parsed.year))) {
@@ -2154,8 +2142,10 @@ function handleStream(req: Request) {
     }
   }
 
-  const suffix = extraParts.length > 0 ? " " + extraParts.join(" ") : "";
-  const rawQuery = (parsed.title + suffix).trim();
+  return extraParts.length > 0 ? " " + extraParts.join(" ") : "";
+}
+
+function streamQueryContext(parsed: ParsedRequest, rawQuery: string) {
   const queryTokens = new Set(tokenize(rawQuery));
   const queryMeta = extractReleaseMarkers(rawQuery);
   // Year-like numbers in the title are the title's own ("Wonder Woman 1984",
@@ -2166,9 +2156,10 @@ function handleStream(req: Request) {
   if (parsed.countries) yearCtx.countries = parsed.countries;
   if (parsed.season !== undefined) queryMeta.season = parsed.season;
   if (parsed.episode !== undefined) queryMeta.episode = parsed.episode;
+  return { queryTokens, queryMeta, yearCtx };
+}
 
-  const qOut = buildOutboundQuery(parsed.title, suffix, settings);
-
+function streamQueriesToRun(parsed: ParsedRequest, suffix: string, settings: EasynewsSettings, qOut: string): string[] {
   const queriesToRun = [qOut];
   if (
     parsed.mediaType === "series" &&
@@ -2179,6 +2170,72 @@ function handleStream(req: Request) {
     const yearQ = buildOutboundQuery(parsed.title, `${suffix} ${parsed.year}`, settings);
     if (yearQ && !queriesToRun.includes(yearQ)) queriesToRun.push(yearQ);
   }
+  return queriesToRun;
+}
+
+function streamSearchError(e: unknown) {
+  const err = e as { status?: number; code?: string; message?: string; retryAfterSeconds?: number };
+  if (isTimeoutFault(err)) {
+    return {
+      status: 504,
+      body: { error: { code: "upstream_unavailable", message: "Easynews did not answer in time; try again." } },
+    };
+  }
+  if (err && err.code) {
+    return {
+      status: err.status || 502,
+      body: {
+        error: {
+          code: err.code,
+          message: cleanErrorMessage(err.message, "Easynews search failed."),
+          ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
+        },
+      },
+    };
+  }
+  return {
+    status: 502,
+    body: { error: { code: "upstream_unavailable", message: "Easynews search failed." } },
+  };
+}
+
+function streamEntries(capped: MappedCandidate[], batchKey: string) {
+  return capped.map((c, idx) => {
+    const compactTitle = [c.quality, formatBytes(c.size)].filter(Boolean).join(" · ") || c.title;
+    return {
+      name: "Easynews",
+      title: compactTitle,
+      ether: {
+        id: `${batchKey}_${idx}`,
+        lazy: true,
+        releaseName: c.title,
+        ...(c.size > 0 ? { size: c.size } : {}),
+        ...(c.languages.length > 0 ? { languages: c.languages } : {}),
+      },
+    };
+  });
+}
+
+function handleStream(req: Request) {
+  const parsed = parseStreamRequest(req);
+  if (!parsed) return { status: 200, body: { streams: [] } };
+
+  const settings = readSettings();
+  const password = readPassword();
+  if (!settings.username || !password || !parsed.title) {
+    return { status: 200, body: { streams: [] } };
+  }
+  if (parsed.isPack && settings.ignoreSeasonPacks) {
+    return { status: 200, body: { streams: [] } };
+  }
+
+  const suffix = streamQuerySuffix(parsed);
+  const rawQuery = (parsed.title + suffix).trim();
+  const { queryTokens, queryMeta, yearCtx } = streamQueryContext(parsed, rawQuery);
+
+  const qOut = buildOutboundQuery(parsed.title, suffix, settings);
+
+  const queriesToRun = streamQueriesToRun(parsed, suffix, settings, qOut);
 
   const auth = authHeader(settings.username, password);
   const timeoutMs = callBudgetTimeoutMs(10000);
@@ -2189,29 +2246,7 @@ function handleStream(req: Request) {
     const payloads = fetched.map((f) => f.payload);
     candidates = filterAndMapPayloads(payloads, settings, queryMeta, queryTokens, rawQuery, yearCtx);
   } catch (e: unknown) {
-    const err = e as { status?: number; code?: string; message?: string; retryAfterSeconds?: number };
-    if (isTimeoutFault(err)) {
-      return {
-        status: 504,
-        body: { error: { code: "upstream_unavailable", message: "Easynews did not answer in time; try again." } },
-      };
-    }
-    if (err && err.code) {
-      return {
-        status: err.status || 502,
-        body: {
-          error: {
-            code: err.code,
-            message: cleanErrorMessage(err.message, "Easynews search failed."),
-            ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
-          },
-        },
-      };
-    }
-    return {
-      status: 502,
-      body: { error: { code: "upstream_unavailable", message: "Easynews search failed." } },
-    };
+    return streamSearchError(e);
   }
 
   // The main search answered but nothing matched: try other phrasings while
@@ -2240,20 +2275,7 @@ function handleStream(req: Request) {
     };
   }
 
-  const streams = capped.map((c, idx) => {
-    const compactTitle = [c.quality, formatBytes(c.size)].filter(Boolean).join(" · ") || c.title;
-    return {
-      name: "Easynews",
-      title: compactTitle,
-      ether: {
-        id: `${batchKey}_${idx}`,
-        lazy: true,
-        releaseName: c.title,
-        ...(c.size > 0 ? { size: c.size } : {}),
-        ...(c.languages.length > 0 ? { languages: c.languages } : {}),
-      },
-    };
-  });
+  const streams = streamEntries(capped, batchKey);
 
   return { status: 200, body: { streams } };
 }
@@ -2359,12 +2381,8 @@ function handleTestSearch(req: Request) {
   }
 }
 
-function handleOverview() {
-  const settings = readSettings();
-  const overviewPassword = readPassword();
-  const hasCreds = Boolean(settings.username && overviewPassword);
-  const authFailed = hasCreds && authFailedFlag();
-  const activeFilters = [
+function describeActiveFilters(settings: EasynewsSettings): string {
+  return [
     settings.discardLowQuality ? "TRaSH filter" : "",
     settings.stripStopwords ? "Strip stopwords" : "",
     settings.dedupKeepNewest ? "Keep newest dupes" : "",
@@ -2372,7 +2390,9 @@ function handleOverview() {
     settings.minSizeMb > 0 ? `Min ${settings.minSizeMb} MB` : "",
     settings.minDurationSec > 0 ? `Min ${settings.minDurationSec}s` : "",
   ].filter(Boolean).join(", ") || "None";
+}
 
+function readLastTestSearch(): SavedTestSearch | null {
   let last: SavedTestSearch | null = null;
   try {
     const raw = ether.kv.get("last_test_search");
@@ -2380,7 +2400,10 @@ function handleOverview() {
   } catch {
     last = null;
   }
+  return last;
+}
 
+function summarizeTestSearch(last: SavedTestSearch | null): string {
   let searchSummary = "Enter a movie or episode query above and click Run search.";
   if (last) {
     if (last.error) {
@@ -2391,6 +2414,17 @@ function handleOverview() {
       searchSummary = `Query "${last.query}" -> "${last.outboundQuery}" (${mode}${fb}): ${last.matchedCount} matches from ${last.rawCount} Easynews hits in ${last.durationMs} ms.`;
     }
   }
+  return searchSummary;
+}
+
+function handleOverview() {
+  const settings = readSettings();
+  const overviewPassword = readPassword();
+  const hasCreds = Boolean(settings.username && overviewPassword);
+  const authFailed = hasCreds && authFailedFlag();
+  const activeFilters = describeActiveFilters(settings);
+  const last = readLastTestSearch();
+  const searchSummary = summarizeTestSearch(last);
 
   return {
     status: 200,
