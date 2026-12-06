@@ -75,6 +75,23 @@ const ADV_FILE_EXTS = "m4v,3gp,mov,divx,xvid,wmv,avi,mpg,mpeg,mp4,mkv,avc,flv,we
 const STOPWORDS = new Set(["the", "a", "an", "and", "of", "in", "for", "on"]);
 // Country/region tags that releases of a show put straight after the title ("The.Office.US.S05E10").
 const COUNTRY_TAGS = new Set(["us", "uk", "au", "nz", "ca"]);
+const COUNTRY_NAMES: Record<string, string> = {
+  "united states": "us", "united states of america": "us", usa: "us", us: "us", america: "us",
+  "united kingdom": "uk", uk: "uk", "great britain": "uk", britain: "uk", england: "uk", scotland: "uk", wales: "uk", "northern ireland": "uk",
+  australia: "au", "new zealand": "nz", canada: "ca",
+};
+
+// countryTagsFromCinemeta maps Cinemeta's free-text country ("United States",
+// "United Kingdom, Canada") to country tags. A name that is not mapped adds nothing.
+function countryTagsFromCinemeta(raw: unknown): string[] {
+  if (typeof raw !== "string") return [];
+  const tags: string[] = [];
+  for (const part of raw.split(/[,;/]/)) {
+    const tag = COUNTRY_NAMES[part.trim().toLowerCase()];
+    if (tag && !tags.includes(tag)) tags.push(tag);
+  }
+  return tags;
+}
 const NOISE_WORDS = new Set(["remastered", "extended", "uncut", "director", "cut", "special", "edition", "imax"]);
 
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -110,7 +127,13 @@ function yearHits(text: string): YearHit[] {
 // release year the request asked for. A release name's year is then the first
 // year-like number that is not one of the title's own, as before for every
 // other title ("Blade.Runner.1982.2007.Final.Cut" is 1982).
-type YearContext = { year?: number; titleNumbers: number[] };
+type YearContext = {
+  year?: number;
+  titleNumbers: number[];
+  // Country tags (see COUNTRY_TAGS) the requested show is known to belong to,
+  // from Cinemeta. Absent or empty: a tagged release is not accepted.
+  countries?: string[];
+};
 
 // yearContextFromTitle is for requests that carry the title and year apart.
 // Ether's manual search puts the year in the title too ("Blade Runner 1982"
@@ -157,12 +180,6 @@ function releaseYear(text: string, ctx?: YearContext): YearHit | null {
     return h;
   }
   return null;
-}
-
-// yearOk says whether a release year fits the requested year. Movies accept
-// one year either way (tol 1); series pass tol 0.
-function yearOk(q: number, t: number, tol: number): boolean {
-  return Math.abs(q - t) <= tol;
 }
 
 // withoutReleaseYears removes every year-like number from text except the
@@ -688,6 +705,7 @@ type ParsedRequest = {
   isPack: boolean;
   title: string;
   year?: number;
+  countries?: string[];
 };
 
 function parseIntStrict(s: string): number | undefined {
@@ -696,14 +714,14 @@ function parseIntStrict(s: string): number | undefined {
   return Number.isSafeInteger(n) ? n : undefined;
 }
 
-function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): { title: string; year?: number } | null {
+function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): { title: string; year?: number; countries?: string[] } | null {
   const cacheKey = "imdb:" + imdbId;
   try {
     const raw = ether.kv.get(cacheKey);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed.title === "string" && Date.now() - Number(parsed.ts || 0) < IMDB_CACHE_TTL_MS) {
-        return { title: parsed.title, year: typeof parsed.year === "number" ? parsed.year : undefined };
+        return { title: parsed.title, year: typeof parsed.year === "number" ? parsed.year : undefined, countries: countryTagsFromCinemeta(parsed.country) };
       }
     }
   } catch {
@@ -747,12 +765,13 @@ function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): 
         if (name) {
           const yMatch = YEAR_RE.exec(String(meta?.releaseInfo || meta?.year || ""));
           const year = yMatch ? Number(yMatch[1]) : undefined;
+          const country = typeof meta?.country === "string" ? meta.country : undefined;
           try {
-            ether.kv.put(cacheKey, JSON.stringify({ title: name, year, ts: Date.now() }));
+            ether.kv.put(cacheKey, JSON.stringify({ title: name, year, country, ts: Date.now() }));
           } catch {
             // Non-fatal.
           }
-          return { title: name, year };
+          return { title: name, year, countries: countryTagsFromCinemeta(country) };
         }
       } else if (resp.status !== 404 && !(resp.status === 200 && resp.body)) {
         // Other statuses and an empty 200 do not say "not found".
@@ -841,16 +860,19 @@ function parseStreamRequest(req: Request): ParsedRequest | null {
 
   let title = q(req, "title");
   let year = parseIntStrict(q(req, "year"));
+  let countries: string[] | undefined;
 
   if (!title && imdbId) {
     const resolved = resolveImdbViaCinemeta(mediaType, imdbId);
     if (resolved) {
       title = resolved.title;
       if (!year && resolved.year) year = resolved.year;
+      // Only Cinemeta's own record of the show says which country tag fits it.
+      if (mediaType === "series" && resolved.countries && resolved.countries.length > 0) countries = resolved.countries;
     }
   }
 
-  return { mediaType, imdbId, tmdbId, season, episode, isPack, title, year };
+  return { mediaType, imdbId, tmdbId, season, episode, isPack, title, year, countries };
 }
 
 // ── Easynews HTTP Search & Cache ──────────────────────────────────────────────
@@ -1532,10 +1554,11 @@ function parseTorrentTitle(title: string, ctx?: YearContext): { title: string; y
   return { title: clean, year };
 }
 
-// Drops one country tag that sits directly after the full requested title.
-function withoutCountryTag(titleWords: string[], queryWords: string[]): string[] {
+// Drops one country tag that sits directly after the full requested title, but
+// only a tag the requested show is known to carry (countries, from Cinemeta).
+function withoutCountryTag(titleWords: string[], queryWords: string[], countries?: string[]): string[] {
   const at = queryWords.length;
-  if (titleWords.length <= at || !COUNTRY_TAGS.has(titleWords[at])) return titleWords;
+  if (!countries || titleWords.length <= at || !COUNTRY_TAGS.has(titleWords[at]) || !countries.includes(titleWords[at])) return titleWords;
   if (!queryWords.every((w, i) => titleWords[i] === w)) return titleWords;
   return titleWords.slice(0, at).concat(titleWords.slice(at + 1));
 }
@@ -1563,7 +1586,7 @@ function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: Y
       const titleNoYear = withoutReleaseYears(titleBeforeSe, ctx);
       if (titleNoYear === mainQuery) return true;
       const queryWords = mainQuery.split(/\s+/).filter(Boolean);
-      const titleWords = withoutCountryTag(titleNoYear.split(/\s+/).filter(Boolean), queryWords);
+      const titleWords = withoutCountryTag(titleNoYear.split(/\s+/).filter(Boolean), queryWords, ctx.countries);
       if (titleWords.length > queryWords.length) {
         const extra = titleWords.filter((w) => !queryWords.includes(w));
         if (!extra.every((w) => NOISE_WORDS.has(w))) return false;
@@ -1577,7 +1600,7 @@ function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: Y
     const sParsed = sanitizeTitle(parsed.title);
     // Remove only release years: a year-like number can be the title itself
     // ("2012", "1984") or part of it ("Wonder Woman 1984").
-    if (ctx.year && parsed.year && !yearOk(ctx.year, parsed.year, 1)) return false;
+    if (ctx.year && parsed.year && parsed.year !== ctx.year) return false;
     const qNoYear = withoutReleaseYears(sQuery, ctx) || sQuery;
     const pNoYear = withoutReleaseYears(sParsed, ctx) || sParsed;
 
@@ -1700,7 +1723,6 @@ function formatDurationHms(seconds?: number): string {
 }
 
 type MappedCandidate = {
-  yearNear?: boolean;
   hash: string;
   itemId: string;
   title: string;
@@ -1760,12 +1782,10 @@ class CandidateSet {
 }
 
 function sortCandidates(candidates: MappedCandidate[], sortOrder: EasynewsSettings["sortOrder"]): MappedCandidate[] {
-  // A release with the requested year always ranks ahead of a one-year-off one.
-  const near = (c: MappedCandidate) => (c.yearNear ? 1 : 0);
   if (sortOrder === "size") {
-    candidates.sort((a, b) => near(a) - near(b) || b.size - a.size);
+    candidates.sort((a, b) => b.size - a.size);
   } else if (sortOrder === "newest") {
-    candidates.sort((a, b) => near(a) - near(b) || b.postedEpoch - a.postedEpoch || b.size - a.size);
+    candidates.sort((a, b) => b.postedEpoch - a.postedEpoch || b.size - a.size);
   }
   return candidates;
 }
@@ -1821,13 +1841,9 @@ function filterAndMapPayloads(
       }
     }
   }
-  // Movies accept a release year one off; series (any season request) do not.
-  const yearTol = queryMeta.season === undefined ? 1 : 0;
-  const yearToken = queryMeta.year && !ctx.titleNumbers.includes(queryMeta.year) ? String(queryMeta.year) : "";
   // With an apostrophe in the request, the split spelling ("don t") also counts.
   const altTokens = queryTokens.size > 0 && /['\u2019`]/.test(strictPhrase) ? new Set(tokenize(strictPhrase.replace(/['\u2019`]/g, " "))) : null;
   if (altTokens && episodeTokensRemoved) for (const t of altTokens) if (/^s\d{1,2}e\d{1,4}$/.test(t)) altTokens.delete(t);
-  const nearFound = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
 
   for (const payload of payloads) {
     for (const row of payload.rows) {
@@ -1889,8 +1905,7 @@ function filterAndMapPayloads(
         const mi = episodeMarkerIndex(title);
         if (mi >= 0) relYear = releaseYear(title.slice(0, mi), ctx)?.year;
       }
-      const yearNear = !!(queryMeta.year && relYear && queryMeta.year !== relYear);
-      if (yearNear && !yearOk(queryMeta.year!, relYear!, yearTol)) continue;
+      if (queryMeta.year && relYear && queryMeta.year !== relYear) continue;
       if (queryMeta.season !== undefined && titleMeta.season !== undefined && queryMeta.season !== titleMeta.season) continue;
       if (queryMeta.episode !== undefined && titleMeta.episode !== undefined && queryMeta.episode !== titleMeta.episode) {
         if (!titleMeta.episodes || !titleMeta.episodes.includes(queryMeta.episode)) continue;
@@ -1900,14 +1915,7 @@ function filterAndMapPayloads(
         const titleToks = new Set(tokenize(title));
         const baseTokens = episodeTokensRemoved ? subsetTokens : queryTokens;
         const tokenSets = altTokens ? [baseTokens, altTokens] : [baseTokens];
-        // A one-year-off release lacks the request's year token.
-        const tokensOk = tokenSets.some((ts) => {
-          if (!yearNear || !yearToken || !ts.has(yearToken)) return isTokenSubset(ts, titleToks);
-          const without = new Set(ts);
-          without.delete(yearToken);
-          return isTokenSubset(without, titleToks);
-        });
-        if (!tokensOk) continue;
+        if (!tokenSets.some((ts) => isTokenSubset(ts, titleToks))) continue;
         if (episodeTokensRemoved) {
           // The literal sNNeNN token is replaced by parsed markers, so other
           // spellings (S01E01E02, 1x03, S01.E03) match, but only the same season
@@ -1952,16 +1960,11 @@ function filterAndMapPayloads(
         sig: row.sig,
       };
 
-      if (yearNear) {
-        candidate.yearNear = true;
-        nearFound.add(candidate);
-      } else found.add(candidate);
+      found.add(candidate);
     }
   }
 
-  // A year-exact release beats a one-year-off one: near ones stay only when no exact one exists.
-  const kept = found.values();
-  return sortCandidates(kept.length > 0 ? kept : nearFound.values(), settings.sortOrder);
+  return sortCandidates(found.values(), settings.sortOrder);
 }
 
 // ── Batch KV Storage for /ether/open/{id} ─────────────────────────────────────
@@ -2231,6 +2234,7 @@ function runFallbackEntries(
   auth: string,
   perPage: number,
   bypassCache: boolean,
+  countries?: string[],
 ): { rawCount: number; candidates: MappedCandidate[] } {
   if (entries.length === 0) return { rawCount: 0, candidates: [] };
   const fbSettings = { ...settings, maxPages: 1 };
@@ -2263,6 +2267,7 @@ function runFallbackEntries(
       if (overrideMeta.episode !== undefined) fbMeta.episode = overrideMeta.episode;
     }
     const fbCtx = yearContextFromPhrase(entry.rawPhrase, overrideMeta?.year);
+    if (countries) fbCtx.countries = countries;
     if (fbCtx.year) fbMeta.year = fbCtx.year;
     else delete fbMeta.year;
     const cands = filterAndMapPayloads(payloads, filterSettings, fbMeta, fbTokens, entry.rawPhrase, fbCtx);
@@ -2493,6 +2498,7 @@ function handleStream(req: Request) {
   const yearCtx = yearContextFromTitle(parsed.title, parsed.year);
   if (yearCtx.year) queryMeta.year = yearCtx.year;
   else delete queryMeta.year;
+  if (parsed.countries) yearCtx.countries = parsed.countries;
   if (parsed.season !== undefined) queryMeta.season = parsed.season;
   if (parsed.episode !== undefined) queryMeta.episode = parsed.episode;
 
@@ -2556,7 +2562,7 @@ function handleStream(req: Request) {
     try {
       const fbEntries = collectFallbackEntries(rawQuery, parsed.title, suffix, settings, new Set(queriesToRun));
       if (fbEntries.length > 0 && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {
-        const fb = runFallbackEntries(fbEntries, settings, settings, queryMeta, auth, 100, false);
+        const fb = runFallbackEntries(fbEntries, settings, settings, queryMeta, auth, 100, false, parsed.countries);
         candidates = fb.candidates;
       }
       if (candidates.length === 0 && settings.advancedSearch && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {

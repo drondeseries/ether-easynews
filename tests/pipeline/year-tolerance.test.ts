@@ -17,23 +17,22 @@ const mv = (title: string, year: string) => ({ method: "GET", path: "/stream/mov
 const ep = (s: number, e: number, title = "Pine Valley", year?: string) => ({ method: "GET", path: `/stream/series/tt1:${s}:${e}.json`, query: { title, ...(year ? { year } : {}) } });
 const finds = (name: string, title: string, year: string) => run([name], mv(title, year)).length === 1;
 
-// Positive: a movie release one year off still matches.
-test("movie 2019 request finds a 2020 release", () => assert.ok(finds("Blue.Harbor.2020.1080p.WEB-DL.x264.mkv", "Blue Harbor", "2019")));
-test("movie 2019 request finds a 2018 release", () => assert.ok(finds("Blue.Harbor.2018.1080p.WEB-DL.x264.mkv", "Blue Harbor", "2019")));
-test("movie exact year still matches", () => assert.ok(finds("Blue.Harbor.2019.1080p.WEB-DL.x264.mkv", "Blue Harbor", "2019")));
-test("movie with a title number and a release year one off still matches", () => {
-  assert.ok(finds("Wonder.Woman.1984.2021.1080p.WEB-DL.x264.mkv", "Wonder Woman 1984", "2020"));
+// Movies match the exact request year only (1.0.10 rule): a different same-name film must never be served.
+test("movie exact year matches", () => assert.ok(finds("Blue.Harbor.2019.1080p.WEB-DL.x264.mkv", "Blue Harbor", "2019")));
+test("movie one year off is rejected in both directions", () => {
+  assert.equal(finds("Blue.Harbor.2020.1080p.WEB-DL.x264.mkv", "Blue Harbor", "2019"), false);
+  assert.equal(finds("Blue.Harbor.2018.1080p.WEB-DL.x264.mkv", "Blue Harbor", "2019"), false);
 });
-test("exact year wins: only the 2019 row is listed when 2018, 2019 and 2020 rows exist", () => {
-  const names = run([["Blue.Harbor.2020.1080p.x264.mkv", 9e9], ["Blue.Harbor.2019.1080p.x264.mkv", 2e9], ["Blue.Harbor.2018.1080p.x264.mkv", 8e9]], mv("Blue Harbor", "2019"));
-  assert.deepEqual(names, ["Blue.Harbor.2019.1080p.x264.mkv"]);
+test("Little Women 2019 returns nothing when only the 2018 film exists", () => {
+  assert.deepEqual(run(["Little.Women.2018.1080p.BluRay.x264.mkv"], mv("Little Women", "2019")), []);
+  assert.deepEqual(run(["Little.Women.2018.1080p.BluRay.x264.mkv", "Little.Women.2020.1080p.BluRay.x264.mkv"], mv("Little Women", "2019")), []);
+  assert.deepEqual(run(["Little.Women.2018.1080p.BluRay.x264.mkv", "Little.Women.2019.1080p.BluRay.x264.mkv"], mv("Little Women", "2019")), ["Little.Women.2019.1080p.BluRay.x264.mkv"]);
+});
+test("movie with a title number and a release year one off is rejected", () => {
+  assert.equal(finds("Wonder.Woman.1984.2021.1080p.WEB-DL.x264.mkv", "Wonder Woman 1984", "2020"), false);
+  assert.ok(finds("Wonder.Woman.1984.2020.1080p.WEB-DL.x264.mkv", "Wonder Woman 1984", "2020"));
 });
 test("a year-less bare name still matches", () => assert.ok(finds("Blue.Harbor.1080p.WEB-DL.x264.mkv", "Blue Harbor", "2019")));
-test("sortCandidates ranks an exact-year candidate ahead of a larger one-off candidate", () => {
-  const c = (hash: string, size: number, yearNear?: boolean) => ({ hash, size, postedEpoch: 1, yearNear }) as any;
-  assert.deepEqual(plugin._internals.sortCandidates([c("near", 9, true), c("exact", 1)], "size").map((x: any) => x.hash), ["exact", "near"]);
-  assert.deepEqual(plugin._internals.sortCandidates([c("near", 9, true), c("exact", 1)], "newest").map((x: any) => x.hash), ["exact", "near"]);
-});
 
 // Negative: a wrong film is worse than no result.
 test("movie 2019 request rejects 2017 and 2021 releases", () => {
@@ -87,13 +86,12 @@ test("apostrophe handling does not match a different title", () => {
   assert.equal(finds("Don.t.Look.Up.2015.1080p.WEB.x264.mkv", "Don't Look Up", "2021"), false);
 });
 
-// A film whose TITLE is a year: the title number is never the release year, and +-1 must not
-// let the title number pass for a neighbouring release year.
-test("numeric titles: exact and one-off release years match", () => {
+// A film whose TITLE is a year: the title number is never the release year; the year is exact.
+test("numeric titles: the exact release year matches, a year off does not", () => {
   assert.ok(finds("2012.2009.1080p.BluRay.x264.mkv", "2012", "2009"));
-  assert.ok(finds("2012.2010.1080p.BluRay.x264.mkv", "2012", "2009"));
+  assert.equal(finds("2012.2010.1080p.BluRay.x264.mkv", "2012", "2009"), false);
   assert.ok(finds("1917.2019.1080p.BluRay.x264.mkv", "1917", "2019"));
-  assert.ok(finds("1917.2020.1080p.BluRay.x264.mkv", "1917", "2019"));
+  assert.equal(finds("1917.2020.1080p.BluRay.x264.mkv", "1917", "2019"), false);
   assert.ok(finds("1941.1979.1080p.BluRay.x264.mkv", "1941", "1979"));
   assert.ok(finds("2046.2004.1080p.BluRay.x264.mkv", "2046", "2004"));
 });
