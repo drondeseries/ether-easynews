@@ -3,8 +3,6 @@ import assert from "node:assert/strict";
 import { _internals as I } from "../../src/plugin.ts";
 
 const base = {
-  queryReplace: "",
-  transliterateNorwegian: false,
   stripStopwords: false,
 } as any;
 
@@ -30,66 +28,12 @@ test("stripStopwordsFromQuery", () => {
   assert.equal(I.stripStopwordsFromQuery("Up"), "Up");
 });
 
-test("parseQueryReplaceRules: simple format", () => {
-  const rules = I.parseQueryReplaceRules("Old Name => New Name;;Foo*=>Bar\n# comment\nnot a rule\n=> orphan");
-  assert.deepEqual(rules.map((r: any) => [r.core, r.to, r.anchor]), [
-    ["Old Name", "New Name", "substr"],
-    ["Foo", "Bar", "prefix"],
-  ]);
-});
-
-test("parseQueryReplaceRules: anchors from asterisks", () => {
-  const rules = I.parseQueryReplaceRules("a*=>1;;*b=>2;;*c*=>3;;d=>4");
-  assert.deepEqual(rules.map((r: any) => r.anchor), ["prefix", "suffix", "contains", "substr"]);
-});
-
-test("parseQueryReplaceRules: JSON array format and bad input", () => {
-  const rules = I.parseQueryReplaceRules('[{"match":"Foo","to":"Bar"},{"match":""},"junk"]');
-  assert.equal(rules.length, 1);
-  assert.equal(rules[0].core, "Foo");
-  assert.deepEqual(I.parseQueryReplaceRules(""), []);
-  assert.deepEqual(I.parseQueryReplaceRules("   "), []);
-  assert.deepEqual(I.parseQueryReplaceRules("[not json"), [], "falls through to the simple format and finds no rules");
-});
-
-test("applyQueryReplace", () => {
-  const rule = (s: string) => I.parseQueryReplaceRules(s);
-  assert.equal(I.applyQueryReplace("Old Name S01E02", rule("Old Name=>New Name")), "New Name S01E02");
-  assert.equal(I.applyQueryReplace("Old Name", rule("old name=>New Name")), "New Name", "case-insensitive");
-  assert.equal(I.applyQueryReplace("Foobar Baz", rule("Foo*=>Qux")), "Qux", "prefix rule replaces the whole title head");
-  assert.equal(I.applyQueryReplace("Something Foo", rule("*Foo=>Bar")), "Bar");
-  assert.equal(I.applyQueryReplace("Unrelated", rule("Old=>New")), "Unrelated");
-  assert.equal(I.applyQueryReplace("Unrelated", []), "Unrelated");
-  assert.equal(I.applyQueryReplace("Oldest Name", rule("Old=>New")), "Oldest Name", "substr rules match whole words only");
-  assert.equal(I.applyQueryReplace("A.B", rule("A.B=>X")), "X", "regex characters in a rule are escaped");
-});
-
-test("parseCustomTitles merges the built-in table with the user's", () => {
-  const defaults = I.parseCustomTitles("");
-  assert.deepEqual(defaults["Walking Dead"], ["The Walking Dead"]);
-  const merged = I.parseCustomTitles("My Show => Alias One, Alias Two ;; Walking Dead => TWD");
-  assert.deepEqual(merged["My Show"], ["Alias One", "Alias Two"]);
-  assert.deepEqual(merged["Walking Dead"], ["TWD"], "a user entry replaces the built-in one");
-});
-
-test("parseCustomTitles: JSON object, underscore keys and malformed input", () => {
-  const j = I.parseCustomTitles('{"My Show": ["A","B"], "_note": "ignored", "Single": "One", "Empty": []}');
-  assert.deepEqual(j["My Show"], ["A", "B"]);
-  assert.deepEqual(j["Single"], ["One"]);
-  assert.equal(j["_note"], undefined);
-  assert.equal(j["Empty"], undefined);
-  const bad = I.parseCustomTitles("{broken");
-  assert.deepEqual(Object.keys(bad).sort(), Object.keys(I.parseCustomTitles("")).sort());
-  const skip = I.parseCustomTitles("no arrow;;x =>;;# c");
-  assert.deepEqual(Object.keys(skip).sort(), Object.keys(I.parseCustomTitles("")).sort());
-});
-
 test("alternativeTitles", () => {
-  assert.deepEqual(I.alternativeTitles("Walking Dead", ""), ["The Walking Dead"]);
-  assert.deepEqual(I.alternativeTitles("walking dead", ""), ["The Walking Dead"], "case-insensitive");
-  assert.deepEqual(I.alternativeTitles("Nothing Special", ""), []);
-  assert.deepEqual(I.alternativeTitles("", ""), []);
-  assert.deepEqual(I.alternativeTitles("My Show", "My Show => My Show, Other"), ["Other"], "the title itself is not an alternative");
+  assert.deepEqual(I.alternativeTitles("Walking Dead"), ["The Walking Dead"]);
+  assert.deepEqual(I.alternativeTitles("walking dead"), ["The Walking Dead"], "case-insensitive");
+  assert.deepEqual(I.alternativeTitles("Nothing Special"), []);
+  assert.deepEqual(I.alternativeTitles(""), []);
+  assert.deepEqual(I.alternativeTitles("Fast X"), ["Fast and Furious 10"], "an alias equal to the title is skipped");
 });
 
 test("spellingVariants", () => {
@@ -118,8 +62,15 @@ test("buildOutboundQuery: plain, with suffix, with stopwords", () => {
   assert.equal(I.buildOutboundQuery("Show", " S01E02", base), "Show S01E02");
 });
 
-test("buildOutboundQuery: replace rules run before sanitising; Norwegian letters are optional", () => {
-  assert.equal(I.buildOutboundQuery("Old Name", " S01E01", { ...base, queryReplace: "Old Name=>New: Name" }), "New Name S01E01");
-  assert.equal(I.buildOutboundQuery("Bjørn", "", { ...base, transliterateNorwegian: true }), "Bjoern");
+test("buildOutboundQuery: Norwegian letters are left alone", () => {
   assert.equal(I.buildOutboundQuery("Bjørn", "", base), "Bjørn");
+});
+
+test("collectFallbackEntries: built-in aliases feed the fallback (pinned)", () => {
+  const fb = (raw: string, title: string, suffix: string, over: any = {}) =>
+    I.collectFallbackEntries(raw, title, suffix, { ...base, ...over }, new Set<string>()).map((e: any) => e.outbound);
+  assert.deepEqual(fb("Walking Dead 2010", "Walking Dead", " 2010"), ["Walking Dead", "The Walking Dead 2010"]);
+  assert.deepEqual(fb("Walking Dead S01E02", "Walking Dead", " S01E02"), ["The Walking Dead S01E02"]);
+  assert.deepEqual(fb("The Matrix 1999", "The Matrix", " 1999", { stripStopwords: true }), ["The Matrix 1999", "The Matrix"]);
+  assert.deepEqual(fb("Bjørn 2001", "Bjørn", " 2001"), ["Bjørn", "Bjoern 2001", "Bjorn 2001"]);
 });

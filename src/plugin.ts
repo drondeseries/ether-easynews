@@ -20,10 +20,7 @@ type EasynewsSettings = {
   ignoreSeasonPacks: boolean;
   strictMatch: boolean;
   stripStopwords: boolean;
-  transliterateNorwegian: boolean;
   fallbackSearch: boolean;
-  customTitles: string;
-  queryReplace: string;
   maxResults: number;
 };
 
@@ -38,10 +35,7 @@ const DEFAULT_SETTINGS: EasynewsSettings = {
   ignoreSeasonPacks: true,
   strictMatch: true,
   stripStopwords: true,
-  transliterateNorwegian: false,
   fallbackSearch: true,
-  customTitles: "",
-  queryReplace: "",
   maxResults: 25,
 };
 
@@ -339,10 +333,7 @@ function normalizeSettings(raw: Record<string, unknown>): EasynewsSettings {
     ignoreSeasonPacks: bool(raw.ignoreSeasonPacks, DEFAULT_SETTINGS.ignoreSeasonPacks),
     strictMatch: bool(raw.strictMatch, DEFAULT_SETTINGS.strictMatch),
     stripStopwords: bool(raw.stripStopwords, DEFAULT_SETTINGS.stripStopwords),
-    transliterateNorwegian: bool(raw.transliterateNorwegian, DEFAULT_SETTINGS.transliterateNorwegian),
     fallbackSearch: bool(raw.fallbackSearch, DEFAULT_SETTINGS.fallbackSearch),
-    customTitles: typeof raw.customTitles === "string" ? raw.customTitles : DEFAULT_SETTINGS.customTitles,
-    queryReplace: typeof raw.queryReplace === "string" ? raw.queryReplace : DEFAULT_SETTINGS.queryReplace,
     maxResults: num(raw.maxResults, DEFAULT_SETTINGS.maxResults, 1, 100),
   };
 }
@@ -427,150 +418,11 @@ function isTimeoutFault(e: unknown): boolean {
 
 // ── Query Rewriting & Transliteration ─────────────────────────────────────────
 
-type ReplaceRule = {
-  core: string;
-  to: string;
-  anchor: "substr" | "prefix" | "suffix" | "contains";
-  regex?: RegExp;
-};
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function compileRule(matchStr: string, toStr: string): ReplaceRule {
-  const core = matchStr.replace(/^\*+|\*+$/g, "").trim();
-  const starts = matchStr.endsWith("*") && !matchStr.startsWith("*");
-  const ends = matchStr.startsWith("*") && !matchStr.endsWith("*");
-  const contains = matchStr.startsWith("*") && matchStr.endsWith("*");
-  if (starts) return { core, to: toStr, anchor: "prefix" };
-  if (ends) return { core, to: toStr, anchor: "suffix" };
-  if (contains) return { core, to: toStr, anchor: "contains" };
-  return {
-    core,
-    to: toStr,
-    anchor: "substr",
-    regex: new RegExp("(^|[^\\w])" + escapeRegExp(core) + "(?=$|[^\\w])", "i"),
-  };
-}
-
-function parseQueryReplaceRules(raw: string): ReplaceRule[] {
-  const trimmed = (raw || "").trim();
-  if (!trimmed) return [];
-  if (trimmed.startsWith("[")) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) {
-        const out: ReplaceRule[] = [];
-        for (const item of parsed) {
-          if (item && typeof item === "object") {
-            const m = String((item as Record<string, unknown>).match || "").trim();
-            const t = String((item as Record<string, unknown>).to || "").trim();
-            if (m) out.push(compileRule(m, t));
-          }
-        }
-        return out;
-      }
-    } catch {
-      // Fall through to simple format.
-    }
-  }
-  const out: ReplaceRule[] = [];
-  for (const partRaw of trimmed.split(/;;|\n/)) {
-    const part = partRaw.trim();
-    if (!part || part.startsWith("#")) continue;
-    const idx = part.indexOf("=>");
-    if (idx < 0) continue;
-    const m = part.slice(0, idx).trim();
-    const t = part.slice(idx + 2).trim();
-    if (m) out.push(compileRule(m, t));
-  }
-  return out;
-}
-
-function applyQueryReplace(title: string, rules: ReplaceRule[]): string {
-  if (!rules.length || !title) return title;
-  const tailMatch = TAIL_RE.exec(title);
-  const head = tailMatch ? title.slice(0, tailMatch.index) : title;
-  const tail = tailMatch ? title.slice(tailMatch.index) : "";
-  const low = head.toLowerCase();
-
-  for (const rule of rules) {
-    const coreLow = rule.core.toLowerCase();
-    if (rule.anchor === "prefix") {
-      if (low.startsWith(coreLow)) {
-        const rep = rule.to || rule.core;
-        return ((rep ? rep + tail : title)).replace(/\s+/g, " ").trim();
-      }
-    } else if (rule.anchor === "suffix") {
-      if (low.endsWith(coreLow)) {
-        const rep = rule.to || rule.core;
-        return ((rep ? rep + tail : title)).replace(/\s+/g, " ").trim();
-      }
-    } else if (rule.anchor === "contains") {
-      if (low.includes(coreLow)) {
-        const rep = rule.to || rule.core;
-        return ((rep ? rep + tail : title)).replace(/\s+/g, " ").trim();
-      }
-    } else if (rule.regex) {
-      const m = rule.regex.exec(head);
-      if (m) {
-        const repText = rule.to || rule.core;
-        const replaced = head.replace(rule.regex, (_full, lead: string) => (lead || "") + repText);
-        return (replaced + tail).replace(/\s+/g, " ").trim();
-      }
-    }
-  }
-  return title;
-}
-
-function parseCustomTitles(raw: string): Record<string, string[]> {
-  const merged: Record<string, string[]> = {};
-  for (const [k, vals] of Object.entries(DEFAULT_CUSTOM_TITLES)) {
-    merged[k] = vals.slice();
-  }
-  const trimmed = (raw || "").trim();
-  if (!trimmed) return merged;
-
-  if (trimmed.startsWith("{")) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-          if (k.startsWith("_") || !k.trim()) continue;
-          const list = Array.isArray(v)
-            ? v.map((x) => String(x || "").trim()).filter(Boolean)
-            : typeof v === "string" && v.trim()
-              ? [v.trim()]
-              : [];
-          if (list.length > 0) merged[k.trim()] = list;
-        }
-        return merged;
-      }
-    } catch {
-      // Ignore malformed JSON.
-    }
-  }
-
-  for (const partRaw of trimmed.split(/;;|\n/)) {
-    const part = partRaw.trim();
-    if (!part || part.startsWith("#")) continue;
-    const idx = part.indexOf("=>");
-    if (idx < 0) continue;
-    const k = part.slice(0, idx).trim();
-    const rhs = part.slice(idx + 2).trim();
-    if (!k || !rhs) continue;
-    const list = rhs.split(",").map((s) => s.trim()).filter(Boolean);
-    if (list.length > 0) merged[k] = list;
-  }
-  return merged;
-}
-
-function alternativeTitles(title: string, rawCustom: string): string[] {
+function alternativeTitles(title: string): string[] {
   const tTrim = (title || "").trim();
   if (!tTrim) return [];
   const tLow = tTrim.toLowerCase();
-  const map = parseCustomTitles(rawCustom);
+  const map = DEFAULT_CUSTOM_TITLES;
   const seen = new Set<string>([tLow]);
   const out: string[] = [];
 
@@ -600,7 +452,6 @@ function mapChars(text: string, table: Record<string, string>): string {
   return out;
 }
 
-const NO_MAP: Record<string, string> = { "æ": "ae", "Æ": "Ae", "ø": "oe", "Ø": "Oe", "å": "aa", "Å": "Aa" };
 const DIGRAPH_MAP: Record<string, string> = {
   "æ": "ae", "Æ": "Ae", "ø": "oe", "Ø": "Oe", "å": "aa", "Å": "Aa",
   "ä": "ae", "Ä": "Ae", "ö": "oe", "Ö": "Oe", "ü": "ue", "Ü": "Ue", "ß": "ss",
@@ -674,9 +525,6 @@ function sanitizeOutboundQuery(qStr: string): string {
 
 function buildOutboundQuery(rawTitle: string, suffix: string, settings: EasynewsSettings): string {
   let qOut = (rawTitle + suffix).trim();
-  const rules = parseQueryReplaceRules(settings.queryReplace);
-  if (rules.length > 0) qOut = applyQueryReplace(qOut, rules);
-  if (settings.transliterateNorwegian) qOut = mapChars(qOut, NO_MAP);
   qOut = sanitizeOutboundQuery(qOut);
   if (settings.stripStopwords) qOut = stripStopwordsFromQuery(qOut);
   return qOut;
@@ -2000,19 +1848,6 @@ function handleConfigure(req: Request) {
       errors["/maxResults"] = "Choose a limit between 1 and 100.";
     }
   }
-  if (typeof raw.customTitles === "string") {
-    const ct = raw.customTitles.trim();
-    if (ct.startsWith("{") || ct.startsWith("[")) {
-      try {
-        const parsed = JSON.parse(ct);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          errors["/customTitles"] = "Enter a JSON object or semicolon-separated Title => Alias pairs.";
-        }
-      } catch {
-        errors["/customTitles"] = "Enter valid JSON or semicolon-separated Title => Alias pairs.";
-      }
-    }
-  }
   // New settings: forget an old refused-login flag (nothing in it says which
   // login it was for). The next search or Test sets it again if still refused.
   if (Object.keys(errors).length === 0) clearAuthFailed();
@@ -2091,11 +1926,11 @@ function collectFallbackEntries(
   }
   const spelled = spelledYearTitle(titlePart);
   if (spelled) pushCandidate(spelled, true);
-  for (const alt of alternativeTitles(titlePart, settings.customTitles)) {
+  for (const alt of alternativeTitles(titlePart)) {
     pushCandidate(alt, true);
   }
   if (!entries.length && titlePart !== rawQuery) {
-    for (const alt of alternativeTitles(rawQuery, settings.customTitles)) {
+    for (const alt of alternativeTitles(rawQuery)) {
       pushCandidate(alt, true);
     }
   }
@@ -2730,10 +2565,8 @@ export const _internals = {
   buildOutboundQuery,
   sanitizeOutboundQuery,
   stripStopwordsFromQuery,
-  applyQueryReplace,
-  parseQueryReplaceRules,
   alternativeTitles,
-  parseCustomTitles,
+  collectFallbackEntries,
   spellingVariants,
   spelledYearTitle,
   parseEasynewsJson,

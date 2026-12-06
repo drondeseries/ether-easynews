@@ -15,6 +15,9 @@ const STALE: Record<string, unknown> = {
   extraTerms: "WEB-DL",
   requireSubs: "eng",
   excludeRegex: "(", // used to be a validation error
+  queryReplace: "Old=>New",
+  transliterateNorwegian: true,
+  customTitles: "{broken", // used to be a validation error
 };
 
 test("configure accepts a map that still holds removed settings", () => {

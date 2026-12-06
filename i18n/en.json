@@ -9,8 +9,6 @@
   "col_size": "Size",
   "col_subs": "Subtitles",
   "col_video": "Video",
-  "custom_titles_hint": "Optional JSON object or semicolon-separated Title =\u003e Alias pairs used during zero-result fallback.",
-  "custom_titles_label": "Alternate title aliases",
   "dedup_keep_newest_hint": "When identical file hashes appear more than once, keep the most recently posted copy.",
   "dedup_keep_newest_label": "Keep newest duplicate post",
   "discard_low_quality_hint": "Filter out CAM, Telesync, Telecine, Screener, 3D, and hardcoded subtitle releases.",
@@ -33,8 +31,6 @@
   "page_label": "Easynews search",
   "password_hint": "Your Easynews account password, stored encrypted by Ether.",
   "password_label": "Easynews password",
-  "query_replace_hint": "Rewrite rules separated by ;; using match =\u003e replacement syntax.",
-  "query_replace_label": "Query rewrite rules",
   "results_panel": "Search results",
   "run_search": "Run search",
   "search_config": "Search configuration",
@@ -53,8 +49,6 @@
   "strip_stopwords_hint": "Remove short connector words like the, and, and of from outbound queries.",
   "strip_stopwords_label": "Strip query stopwords",
   "summary": "Search Easynews video releases for movies and series.",
-  "transliterate_no_hint": "Convert ae, oe, and aa characters in queries for Nordic scene releases.",
-  "transliterate_no_label": "Transliterate Norwegian letters",
   "username_hint": "Your Easynews account username.",
   "username_label": "Easynews username"
 }

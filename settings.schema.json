@@ -92,32 +92,11 @@
       "label": "$t:strip_stopwords_label"
     },
     {
-      "default": false,
-      "hint": "$t:transliterate_no_hint",
-      "key": "transliterateNorwegian",
-      "kind": "bool",
-      "label": "$t:transliterate_no_label"
-    },
-    {
       "default": true,
       "hint": "$t:fallback_search_hint",
       "key": "fallbackSearch",
       "kind": "bool",
       "label": "$t:fallback_search_label"
-    },
-    {
-      "default": "",
-      "hint": "$t:custom_titles_hint",
-      "key": "customTitles",
-      "kind": "text",
-      "label": "$t:custom_titles_label"
-    },
-    {
-      "default": "",
-      "hint": "$t:query_replace_hint",
-      "key": "queryReplace",
-      "kind": "text",
-      "label": "$t:query_replace_label"
     },
     {
       "default": 25,
