@@ -15,13 +15,6 @@
       "required": true
     },
     {
-      "default": false,
-      "hint": "$t:advanced_search_hint",
-      "key": "advancedSearch",
-      "kind": "bool",
-      "label": "$t:advanced_search_label"
-    },
-    {
       "default": "size",
       "hint": "$t:sort_order_hint",
       "key": "sortOrder",
@@ -86,24 +79,10 @@
     },
     {
       "default": true,
-      "hint": "$t:strict_match_hint",
-      "key": "strictMatch",
-      "kind": "bool",
-      "label": "$t:strict_match_label"
-    },
-    {
-      "default": true,
       "hint": "$t:strip_stopwords_hint",
       "key": "stripStopwords",
       "kind": "bool",
       "label": "$t:strip_stopwords_label"
-    },
-    {
-      "default": false,
-      "hint": "$t:transliterate_no_hint",
-      "key": "transliterateNorwegian",
-      "kind": "bool",
-      "label": "$t:transliterate_no_label"
     },
     {
       "default": true,
@@ -111,48 +90,6 @@
       "key": "fallbackSearch",
       "kind": "bool",
       "label": "$t:fallback_search_label"
-    },
-    {
-      "default": "",
-      "hint": "$t:custom_titles_hint",
-      "key": "customTitles",
-      "kind": "text",
-      "label": "$t:custom_titles_label"
-    },
-    {
-      "default": "",
-      "hint": "$t:extra_terms_hint",
-      "key": "extraTerms",
-      "kind": "text",
-      "label": "$t:extra_terms_label"
-    },
-    {
-      "default": "",
-      "hint": "$t:require_subs_hint",
-      "key": "requireSubs",
-      "kind": "text",
-      "label": "$t:require_subs_label"
-    },
-    {
-      "default": "",
-      "hint": "$t:query_replace_hint",
-      "key": "queryReplace",
-      "kind": "text",
-      "label": "$t:query_replace_label"
-    },
-    {
-      "default": "",
-      "hint": "$t:exclude_regex_hint",
-      "key": "excludeRegex",
-      "kind": "text",
-      "label": "$t:exclude_regex_label"
-    },
-    {
-      "default": 1,
-      "hint": "$t:max_pages_hint",
-      "key": "maxPages",
-      "kind": "number",
-      "label": "$t:max_pages_label"
     },
     {
       "default": 25,

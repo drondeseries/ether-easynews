@@ -31,6 +31,8 @@ const tile = () =>
   JSON.stringify(plugin.handle({ method: "GET", path: "/ether/view/overview" }).body.spec).includes("status_auth_failed");
 // A different title each time so the search cache never answers.
 let n = 0;
+// A series request with the show's year sends two queries (fan-out through fetchMany).
+const twoQueryRequest = (title: string) => ({ method: "GET", path: "/stream/series/tt0000002:2:3.json", query: { title, year: "2019" } });
 const press = () => plugin.handle(movieRequest("Blue Harbor " + ++n));
 
 test("auth: a 401 on a search makes health attention with a plain message", () => {
@@ -113,19 +115,19 @@ test("auth: a password-only change clears it", () => {
 test("auth: saving settings that fail validation keeps it", () => {
   mode = "401";
   press();
-  plugin.handle({ method: "POST", path: "/ether/configure", body: { maxPages: 9 } });
+  plugin.handle({ method: "POST", path: "/ether/configure", body: { minSizeMb: -1 } });
   assert.equal(health().status, "attention");
 });
 
 test("auth: a 401 on the multi-query path sets it, a 2xx clears it", () => {
   for (const m of ["401", "403"] as const) {
-    fake = installFakeEther({ route, settings: { extraTerms: "WEB-DL" } });
+    fake = installFakeEther({ route });
     mode = m;
-    plugin.handle(movieRequest("Blue Harbor " + ++n));
+    plugin.handle(twoQueryRequest("Pine Valley " + ++n));
     assert.ok(fake.requests.length >= 2, "expected a fan-out");
     assert.deepEqual(health(), { status: "attention", reason: REJECTED }, m);
     mode = "ok";
-    plugin.handle(movieRequest("Blue Harbor " + ++n));
+    plugin.handle(twoQueryRequest("Pine Valley " + ++n));
     assert.equal(health().status, "ok");
   }
 });

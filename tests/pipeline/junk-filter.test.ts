@@ -1,4 +1,4 @@
-// Junk (TRaSH) filter compares whole words against the query, not substrings (S3); excludeRegex keeps 1.0.10 behaviour.
+// Junk (TRaSH) filter compares whole words against the query, not substrings (S3).
 // not substrings (S3). Titles such as "Cats" or "The Watch" must not let TS/TC/CAM through.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -43,25 +43,13 @@ test("a junk word searched as a whole word is kept", () => {
 test("multi-part junk words need every part in the query", () => {
   assert.deepEqual(run(["Dogs.2019.HD-CAM.x264"], mv("Dogs", "2019")), []);
   assert.deepEqual(run(["Dogs.2019.HD-CAM.x264"], mv("Dogs hd", "2019")), []);
-  assert.equal(run(["Dogs.HD-CAM.2019.x264"], mv("Dogs hd cam", "2019"), { strictMatch: false }).length, 1);
-});
-
-// The user's own regex keeps the 1.0.10 rule (docs: "drop matching release names", no exemption
-// wording): a match is spared only when it overlaps a query token, as substring in either direction.
-test("excludeRegex keeps the 1.0.10 substring exemption: loose 'ts' does not drop 'Cats'", () => {
-  const s = { excludeRegex: "ts|xvid" };
-  assert.equal(run(["Cats.2019.1080p.BluRay"], mv("Cats", "2019"), s).length, 1);
-  assert.deepEqual(run(["Dogs.2019.xvid"], mv("Dogs", "2019"), s), []);
-  assert.deepEqual(run(["Dogs.2019.1080p.mkv.ts"], mv("Dogs", "2019"), s), []);
-  assert.equal(run(["Dogs.xvid.2019"], mv("Dogs xvid", "2019"), s).length, 1);
-  assert.equal(run(["Cats.2019.1080p.BluRay"], mv("Cats", "2019"), { excludeRegex: "\\bts\\b|xvid" }).length, 1);
 });
 
 test("every junk match is examined: a searched title word does not hide a real junk tag", () => {
   assert.deepEqual(run(["Cam.2020.TS.x264"], mv("Cam", "2020")), []);
   assert.deepEqual(run(["Cam.2020.CAM"], mv("Cam", "2020")), []); // junk word after the release year is a tag, even if it equals the title
   assert.equal(run(["Cam.2020.1080p.BluRay"], mv("Cam", "2020")).length, 1);
-  assert.equal(run(["Dogs.2019.CAM"], mv("Dogs cam", "2019"), { strictMatch: false }).length, 1); // junk word searched on its own, not in the title part
+  assert.equal(run(["Dogs.Cam.2019.x264"], mv("Dogs cam", "2019")).length, 1); // junk word searched on its own
 });
 
 // Known limits of the junk list (not regressions: 1.0.10 served these too). Each is a todo test that states

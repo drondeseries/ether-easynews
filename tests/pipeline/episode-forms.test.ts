@@ -106,49 +106,42 @@ test("the standard SxxEyy form wins over a Season.N.Episode.M form in the same n
 
 // Resolution and codec numbers are not episode numbers: an episode ends at a
 // token boundary and a marker starts at one.
-const both = (name: string, e: number) => [true, false].map((strictMatch) => run([`Pine.Valley.${name}.WEB.mkv`], ep(1, e), { strictMatch }).names.length);
-const loose = (name: string, e: number) => run([`Pine.Valley.${name}.WEB.mkv`], ep(1, e), { strictMatch: false }).names.length;
-const strictly = (name: string, e: number) => run([`Pine.Valley.${name}.WEB.mkv`], ep(1, e), { strictMatch: true }).names.length;
+const count = (name: string, e: number) => run([`Pine.Valley.${name}.WEB.mkv`], ep(1, e)).names.length;
 
-test("resolution numbers after a spelled-out episode are not episodes (both modes)", () => {
+test("resolution numbers after a spelled-out episode are not episodes", () => {
   for (const [name, e] of [["Season.1.Episode.1080p", 1080], ["S01.E1080p", 1080], ["Season.1.Ep.2160p", 2160], ["Season.1.Episode.720p", 720], ["S01.E720p", 720], ["Season.1.Ep.480p", 480]] as const) {
-    assert.deepEqual(both(name, e), [0, 0], name);
+    assert.equal(count(name, e), 0, name);
   }
 });
-test("resolution and codec numbers glued to the marker are not episodes (non-strict)", () => {
+test("resolution and codec numbers glued to the marker are not episodes", () => {
   for (const [name, e] of [["S01E1080p", 1080], ["1x1080p", 1080], ["S01E720p", 720], ["1x720p", 720], ["DD5.1x264.1080p", 264], ["DD5.1x265.1080p", 265]] as const) {
-    assert.equal(loose(name, e), 0, name);
-  }
-});
-test("the same names are also refused in strict mode", () => {
-  for (const [name, e] of [["S01E1080p", 1080], ["1x720p", 720], ["DD5.1x264.1080p", 264]] as const) {
-    assert.equal(strictly(name, e), 0, name);
+    assert.equal(count(name, e), 0, name);
   }
 });
 test("an episode number ends at a boundary: no more digits, no letter", () => {
-  assert.equal(loose("S01E10000", 1000), 0);
-  assert.equal(loose("S01E10000", 100), 0);
-  assert.equal(loose("S01E030", 3), 0);
-  assert.equal(loose("S01E03p", 3), 0);
-  assert.equal(loose("S01E03x264", 3), 0);
-  assert.equal(loose("S01E2019", 20), 0);
-  assert.equal(loose("S01E2019", 2019), 1);
+  assert.equal(count("S01E10000", 1000), 0);
+  assert.equal(count("S01E10000", 100), 0);
+  assert.equal(count("S01E030", 3), 0);
+  assert.equal(count("S01E03p", 3), 0);
+  assert.equal(count("S01E03x264", 3), 0);
+  assert.equal(count("S01E2019", 20), 0);
+  assert.equal(count("S01E2019", 2019), 1);
   for (const [raw, tail] of [["S01E03.", "x"], ["S01E03 ", "x"], ["S01E03-", "x"], ["S01E03_", "x"], ["[S01E03]", ""], ["(S01E03)", ""]] as const) {
-    const res = run([`Pine.Valley.${raw}${tail}.mkv`], ep(1, 3), { strictMatch: false });
+    const res = run([`Pine.Valley.${raw}${tail}.mkv`], ep(1, 3));
     assert.equal(res.names.length, 1, raw);
   }
-  assert.equal(run(["Pine Valley S01E03"], ep(1, 3), { strictMatch: false }).names.length, 1, "end of string");
-  assert.equal(run(["Pine.Valley.S01E03.mkv"], ep(1, 3), { strictMatch: false }).names.length, 1);
+  assert.equal(run(["Pine Valley S01E03"], ep(1, 3)).names.length, 1, "end of string");
+  assert.equal(run(["Pine.Valley.S01E03.mkv"], ep(1, 3)).names.length, 1);
 });
 test("resolution and screen-size numbers are not 1xNNNN episodes", () => {
-  assert.equal(loose("1920x1080", 1080), 0);
-  assert.equal(loose("3840x2160", 2160), 0);
-  assert.equal(loose("1920x1080", 80), 0);
-  assert.equal(loose("H.264", 264), 0);
-  assert.equal(loose("x265.10bit", 265), 0);
-  assert.equal(loose("5.1", 1), 0);
-  assert.equal(loose("7.1", 1), 0);
-  assert.equal(loose("DD5.1.x264", 264), 0);
+  assert.equal(count("1920x1080", 1080), 0);
+  assert.equal(count("3840x2160", 2160), 0);
+  assert.equal(count("1920x1080", 80), 0);
+  assert.equal(count("H.264", 264), 0);
+  assert.equal(count("x265.10bit", 265), 0);
+  assert.equal(count("5.1", 1), 0);
+  assert.equal(count("7.1", 1), 0);
+  assert.equal(count("DD5.1.x264", 264), 0);
 });
 test("episodes still found next to resolution and codec tags", () => {
   const cases: Array<[string, number]> = [
@@ -158,6 +151,6 @@ test("episodes still found next to resolution and codec tags", () => {
     ["S01E03.DD5.1.x264", 3],
   ];
   for (const [name, e] of cases) {
-    assert.deepEqual(both(name, e), [1, 1], name + " E" + e);
+    assert.equal(count(name, e), 1, name + " E" + e);
   }
 });

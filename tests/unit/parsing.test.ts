@@ -11,13 +11,12 @@ function arrayRow(over: Record<number, unknown> = {}): unknown[] {
 }
 
 test("parseEasynewsJson reads the top-level fields", () => {
-  const body = JSON.stringify({ downURL: "http://dl.example.invalid/dl/", dlFarm: "farm1", dlPort: 443, sid: "sid-1", numPages: 3, data: [] });
+  const body = JSON.stringify({ downURL: "http://dl.example.invalid/dl/", dlFarm: "farm1", dlPort: 443, sid: "sid-1", data: [] });
   const p = I.parseEasynewsJson(body);
   assert.equal(p.downURL, "https://dl.example.invalid/dl", "http is upgraded and the trailing slash is removed");
   assert.equal(p.dlFarm, "farm1");
   assert.equal(p.dlPort, "443");
   assert.equal(p.sid, "sid-1");
-  assert.equal(p.numPages, 3);
   assert.deepEqual(p.rows, []);
 });
 
@@ -69,16 +68,13 @@ test("parseEasynewsJson drops unusable rows", () => {
   assert.deepEqual(p.rows.map((r: any) => r.hash), ["keepme"]);
 });
 
-test("parseEasynewsJson: empty body, missing fields and bad numPages", () => {
+test("parseEasynewsJson: empty body, and missing fields", () => {
   for (const body of ["", "   ", undefined as any]) {
     const p = I.parseEasynewsJson(body);
     assert.deepEqual(p.rows, []);
-    assert.equal(p.numPages, 1);
   }
   const p = I.parseEasynewsJson("{}");
-  assert.deepEqual(p, { downURL: "", dlFarm: "", dlPort: "", sid: "", numPages: 1, rows: [] });
-  assert.equal(I.parseEasynewsJson(JSON.stringify({ numPages: -4, data: "not a list" })).numPages, 1);
-  assert.equal(I.parseEasynewsJson(JSON.stringify({ numPages: 2.9 })).numPages, 2);
+  assert.deepEqual(p, { downURL: "", dlFarm: "", dlPort: "", sid: "", rows: [] });
 });
 
 test("parseEasynewsJson: an HTML page is an auth error, invalid JSON throws", () => {
@@ -118,34 +114,26 @@ test("normalizeSettings: defaults for empty input", () => {
   assert.equal(s.sortOrder, "size");
   assert.equal(s.minSizeMb, 100);
   assert.equal(s.minDurationSec, 360);
-  assert.equal(s.maxPages, 1);
   assert.equal(s.maxResults, 25);
-  assert.equal(s.strictMatch, true);
-  assert.equal(s.advancedSearch, false);
 });
 
 test("normalizeSettings: values are clamped and coerced", () => {
   const s = I.normalizeSettings({
-    username: "  bob  ", sortOrder: "newest", minSizeMb: "250", minDurationSec: -5, maxPages: 99, maxResults: 0,
-    strictMatch: "no", advancedSearch: "YES", discardLowQuality: "maybe", customTitles: 5,
+    username: "  bob  ", sortOrder: "newest", minSizeMb: "250", minDurationSec: -5, maxResults: 0,
+    discardLowQuality: "maybe",
   });
   assert.equal(s.username, "bob");
   assert.equal(s.sortOrder, "newest");
   assert.equal(s.minSizeMb, 250);
   assert.equal(s.minDurationSec, 0);
-  assert.equal(s.maxPages, 3);
   assert.equal(s.maxResults, 1);
-  assert.equal(s.strictMatch, false);
-  assert.equal(s.advancedSearch, true);
   assert.equal(s.discardLowQuality, true, "an unknown string keeps the default");
-  assert.equal(s.customTitles, "");
 });
 
 test("normalizeSettings: bad values fall back to defaults", () => {
-  const s = I.normalizeSettings({ sortOrder: "bogus", minSizeMb: "lots", maxPages: NaN, maxResults: 12.9, username: 7 });
+  const s = I.normalizeSettings({ sortOrder: "bogus", minSizeMb: "lots", maxResults: 12.9, username: 7 });
   assert.equal(s.sortOrder, "size");
   assert.equal(s.minSizeMb, 100);
-  assert.equal(s.maxPages, 1);
   assert.equal(s.maxResults, 12);
   assert.equal(s.username, "");
 });

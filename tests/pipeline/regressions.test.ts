@@ -33,17 +33,13 @@ test("episode search finds the file with and without the show year, drops other 
   ]);
 });
 
-// Extra terms make the plugin send two queries, which goes through http.fetchMany.
+// A series request with the show's year sends two queries, which goes through http.fetchMany.
 function fanout(shape: "flat" | "nested") {
-  const fake = installFakeEther({
-    route: searchRoute([{ when: () => true, fixture: "movie-search" }]),
-    fetchManyShape: shape,
-    settings: { extraTerms: "WEB-DL" },
-  });
+  const fake = installFakeEther({ route: episodeRoute, fetchManyShape: shape });
   const res = plugin.handle({
     method: "GET",
-    path: "/stream/movie/tt0000001.json",
-    query: { title: "Blue Harbor", year: "2015" },
+    path: "/stream/series/tt0000002:2:3.json",
+    query: { title: "Pine Valley", year: "2019" },
   });
   return { res, fake };
 }
