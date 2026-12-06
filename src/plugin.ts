@@ -1858,8 +1858,16 @@ function filterAndMapPayloads(
       if (customExclude) {
         const cm = customExclude.exec(title);
         if (cm) {
+          // 1.0.10 rule, kept for the user's own pattern: spared when the match overlaps a query token.
           const word = cm[0].toLowerCase();
-          if (!junkWordSearched(word, queryTokens)) continue;
+          let searched = false;
+          for (const t of queryTokens) {
+            if (t.includes(word) || word.includes(t)) {
+              searched = true;
+              break;
+            }
+          }
+          if (!searched) continue;
         }
       }
 
