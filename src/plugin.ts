@@ -39,7 +39,7 @@ const DEFAULT_SETTINGS: EasynewsSettings = {
   minSizeMb: 100,
   minDurationSec: 360,
   discardLowQuality: true,
-  allowPassworded: true,
+  allowPassworded: false,
   dedupKeepNewest: true,
   ignoreSeasonPacks: true,
   strictMatch: true,

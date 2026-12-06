@@ -85,3 +85,16 @@ test("trash rejection: a title that itself contains the marker word is kept", ()
 test("trash rejection can be turned off", () => {
   assert.deepEqual(filter(["Some.Movie.2020.CAM.x264.mkv"], "Some Movie", { discardLowQuality: false }), ["Some.Movie.2020.CAM.x264.mkv"]);
 });
+
+// S9 / N3: passworded posts are dropped unless the user opts in.
+test("passworded posts: dropped by default, kept when allowPassworded is true", () => {
+  const run = (over: Record<string, unknown>) => {
+    const payload = { downURL: "https://dl.example.invalid", dlFarm: "f", dlPort: "443", sid: "s", numPages: 1, rows: [row("Blue.Harbor.2015.1080p", { passwd: true })] };
+    const query = "Blue Harbor";
+    return I.filterAndMapPayloads([payload], settings(over), {}, new Set<string>(I.tokenize(query)), query).map((c: any) => c.fn);
+  };
+  assert.deepEqual(run({}), [], "default drops it");
+  assert.deepEqual(run({ allowPassworded: false }), []);
+  assert.deepEqual(run({ allowPassworded: true }), ["Blue.Harbor.2015.1080p"], "an explicit true is honoured");
+  assert.equal(I.normalizeSettings({}).allowPassworded, false);
+});
