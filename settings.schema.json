@@ -64,7 +64,7 @@
       "label": "$t:discard_low_quality_label"
     },
     {
-      "default": true,
+      "default": false,
       "hint": "$t:allow_passworded_hint",
       "key": "allowPassworded",
       "kind": "bool",
