@@ -681,7 +681,8 @@ function parseStreamRequest(req: Request): ParsedRequest | null {
   const qEpisode = parseIntStrict(q(req, "episode"));
   const season = idSeason !== undefined ? idSeason : qSeason;
   const episode = idEpisode !== undefined ? idEpisode : qEpisode;
-  const isPack = mediaType === "series" && season !== undefined && episode === undefined;
+  const packFlag = q(req, "pack") === "1" || q(req, "pack").toLowerCase() === "true";
+  const isPack = mediaType === "series" && (packFlag || (season !== undefined && episode === undefined));
 
   let title = q(req, "title");
   let year = parseIntStrict(q(req, "year"));

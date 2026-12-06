@@ -52,6 +52,19 @@ test("a series request for a season pack is answered empty without calling Easyn
   assert.equal(fake.requests.length, 0);
 });
 
+test("a series episode request with pack=1 is a season pack: answered empty without calling Easynews", () => {
+  setup();
+  for (const pack of ["1", "true"]) {
+    const res = plugin.handle({
+      method: "GET",
+      path: "/stream/series/tt0000002:2:3.json",
+      query: { title: "Pine Valley", year: "2019", pack },
+    });
+    assert.deepEqual(res, { status: 200, body: { streams: [] } });
+  }
+  assert.equal(fake.requests.length, 0);
+});
+
 test("the search cache answers a repeat within 5 minutes and expires after the TTL", () => {
   setup();
   plugin.handle(movieReq);

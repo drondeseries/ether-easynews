@@ -15,7 +15,7 @@
   "discard_low_quality_label": "Discard low-quality releases",
   "empty_desc": "Enter a title above and click Run search to inspect Easynews matches.",
   "empty_title": "No search run yet",
-  "fallback_search_hint": "Retry without stopword stripping, year, accents, aliases, or advanced filters if empty.",
+  "fallback_search_hint": "Retry without stopword stripping, year, accents or aliases if empty.",
   "fallback_search_label": "Enable zero-result fallback",
   "ignore_season_packs_hint": "Ignore season-only TV searches without an episode number since Easynews rarely carries season packs.",
   "ignore_season_packs_label": "Skip season-pack lookups",
