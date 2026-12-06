@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 afterEach(() => mock.timers.reset());
 
-const cacheKeys = () => Array.from(fake.kv.keys()).filter((k) => k.startsWith("sc5:"));
+const cacheKeys = () => Array.from(fake.kv.keys()).filter((k) => k.startsWith("sc6:"));
 function search(i: number): string[] {
   const before = new Set(cacheKeys());
   mock.timers.tick(1000);
@@ -39,7 +39,7 @@ test("search cache: more than 300 distinct searches never leave more than 300 en
 });
 
 test("search cache: a store that is already over the cap is cut back by one search", () => {
-  for (let i = 0; i < 400; i++) fake.kv.set("sc5:" + i.toString(16).padStart(8, "0"), "{}");
+  for (let i = 0; i < 400; i++) fake.kv.set("sc6:" + i.toString(16).padStart(8, "0"), "{}");
   const added = search(0);
   assert.ok(cacheKeys().length <= CAP, `${cacheKeys().length} entries left`);
   assert.equal(added.length, 1);

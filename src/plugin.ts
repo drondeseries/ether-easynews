@@ -961,13 +961,14 @@ function parseEasynewsJson(rawBody: string): SearchPayload {
   return { downURL, dlFarm, dlPort, sid, numPages, rows };
 }
 
-function searchCacheKey(query: string, settings: EasynewsSettings, page = 1): string {
-  return "sc5:" + fnv1aHex([
+function searchCacheKey(query: string, settings: EasynewsSettings, page: number, perPage: number): string {
+  return "sc6:" + fnv1aHex([
     query.toLowerCase(),
     "3.0",
     settings.advancedSearch ? "1" : "0",
     settings.sortOrder,
     String(page),
+    String(perPage),
   ].join("|"));
 }
 
@@ -993,7 +994,7 @@ const MAX_SEARCH_CACHE_ENTRIES = 300;
 
 function pruneSearchCache(keep: string): void {
   try {
-    const keys = ether.kv.list("sc5:");
+    const keys = ether.kv.list("sc6:");
     if (!Array.isArray(keys) || keys.length < MAX_SEARCH_CACHE_ENTRIES) return;
     // Keys are hashes of the query, so their order says nothing about age.
     // Entries live only minutes, so dropping random ones costs at most a
@@ -1013,6 +1014,9 @@ function pruneSearchCache(keep: string): void {
 }
 
 function writeCachedSearch(key: string, payload: SearchPayload): void {
+  // Store all rows or none: a cut copy would make a repeat press see fewer
+  // rows than the first one. 250 is the largest page size requested.
+  if (payload.rows.length > 250) return;
   pruneSearchCache(key);
   try {
     const slim: SearchPayload = {
@@ -1021,7 +1025,7 @@ function writeCachedSearch(key: string, payload: SearchPayload): void {
       dlPort: payload.dlPort,
       sid: payload.sid,
       numPages: payload.numPages,
-      rows: payload.rows.slice(0, 150),
+      rows: payload.rows,
       ts: Date.now(),
     };
     ether.kv.put(key, JSON.stringify(slim));
@@ -1058,7 +1062,7 @@ function fetchEasynewsQueries(
   const toFetch: Array<{ query: string; key: string; url: string }> = [];
 
   for (const query of queries) {
-    const key = searchCacheKey(query, settings, 1);
+    const key = searchCacheKey(query, settings, 1, perPage);
     const cached = bypassCache ? null : readCachedSearch(key);
     if (cached) {
       out.push({ query, payload: cached });
@@ -1136,11 +1140,13 @@ function fetchEasynewsQueries(
 
   if (settings.maxPages > 1 && out.length > 0) {
     const extraReqs: Array<{ query: string; key: string; url: string }> = [];
-    for (const item of out) {
+    // Iterate a copy: cached extra pages are pushed onto `out` below and must
+    // not be expanded again (that looped forever for maxPages > 1).
+    for (const item of out.slice()) {
       if (item.payload.rows.length === 0 || item.payload.numPages <= 1) continue;
       const wanted = Math.min(settings.maxPages, item.payload.numPages);
       for (let p = 2; p <= wanted; p++) {
-        const key = searchCacheKey(item.query, settings, p);
+        const key = searchCacheKey(item.query, settings, p, perPage);
         const cached = bypassCache ? null : readCachedSearch(key);
         if (cached) {
           out.push({ query: item.query, payload: cached });
