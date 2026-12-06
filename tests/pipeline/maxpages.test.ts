@@ -57,6 +57,15 @@ test("one request per query, stored under an unchanged cache key", () => {
   assert.deepEqual(Array.from(fake.kv.keys()).filter((k) => k.startsWith("sc6:")), ["sc6:1b86a181"]);
 });
 
+test("search URL at default settings", () => {
+  setup(1);
+  guarded(() => plugin.handle(mv("Blue Harbor", "2015")));
+  const urls = fake.requests.filter((r) => isSearch(r)).map((r) => r.url);
+  assert.deepEqual(urls, [
+    "https://members.easynews.com/3.0/api/search?fly=2&sb=1&pno=1&pby=250&u=1&chxu=1&chxgx=1&st=basic&gps=Blue%20Harbor%202015&vv=1&safeO=0&s1=relevance&s1d=-&s2=dsize&s2d=-&fty%5B%5D=VIDEO",
+  ]);
+});
+
 test("cache key differs by page size: a 25-row test search does not satisfy a later 250-row search", () => {
   setup(1, (r) => isSearch(r) ? { status: 200, body: body(["Blue.Harbor.2015.1080p.WEB.x264"]) } : r.url.includes("/2.0/") ? { status: 200, body: "{}" } : undefined);
   fake.settings.username = fake.settings.username || "u";

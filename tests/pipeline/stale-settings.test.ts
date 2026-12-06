@@ -11,6 +11,7 @@ const plugin = await import(PLUGIN_PATH);
 // Removed keys, with values that used to fail validation where there was one.
 const STALE: Record<string, unknown> = {
   maxPages: 9,
+  advancedSearch: true,
 };
 
 test("configure accepts a map that still holds removed settings", () => {

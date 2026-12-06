@@ -116,13 +116,12 @@ test("normalizeSettings: defaults for empty input", () => {
   assert.equal(s.minDurationSec, 360);
   assert.equal(s.maxResults, 25);
   assert.equal(s.strictMatch, true);
-  assert.equal(s.advancedSearch, false);
 });
 
 test("normalizeSettings: values are clamped and coerced", () => {
   const s = I.normalizeSettings({
     username: "  bob  ", sortOrder: "newest", minSizeMb: "250", minDurationSec: -5, maxResults: 0,
-    strictMatch: "no", advancedSearch: "YES", discardLowQuality: "maybe", customTitles: 5,
+    strictMatch: "no", discardLowQuality: "maybe", customTitles: 5,
   });
   assert.equal(s.username, "bob");
   assert.equal(s.sortOrder, "newest");
@@ -130,7 +129,6 @@ test("normalizeSettings: values are clamped and coerced", () => {
   assert.equal(s.minDurationSec, 0);
   assert.equal(s.maxResults, 1);
   assert.equal(s.strictMatch, false);
-  assert.equal(s.advancedSearch, true);
   assert.equal(s.discardLowQuality, true, "an unknown string keeps the default");
   assert.equal(s.customTitles, "");
 });

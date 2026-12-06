@@ -1,7 +1,5 @@
 {
   "account_status": "Account status",
-  "advanced_search_hint": "Enable Easynews server-side spam filtering and video extension whitelisting.",
-  "advanced_search_label": "Advanced search mode",
   "allow_passworded_hint": "Keep video items flagged as passworded since Easynews often marks clean files.",
   "allow_passworded_label": "Keep password-flagged videos",
   "col_audio": "Audio",

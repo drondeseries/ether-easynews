@@ -11,7 +11,6 @@ type Request = {
 
 type EasynewsSettings = {
   username: string;
-  advancedSearch: boolean;
   sortOrder: "size" | "relevance" | "newest";
   minSizeMb: number;
   minDurationSec: number;
@@ -33,7 +32,6 @@ type EasynewsSettings = {
 
 const DEFAULT_SETTINGS: EasynewsSettings = {
   username: "",
-  advancedSearch: false,
   sortOrder: "size",
   minSizeMb: 100,
   minDurationSec: 360,
@@ -69,7 +67,6 @@ const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) EasynewsEther/1.0"
 const VIDEO_EXTS = new Set([
   ".mkv", ".mp4", ".m4v", ".avi", ".ts", ".mov", ".wmv", ".mpg", ".mpeg", ".flv", ".webm",
 ]);
-const ADV_FILE_EXTS = "m4v,3gp,mov,divx,xvid,wmv,avi,mpg,mpeg,mp4,mkv,avc,flv,webm";
 const STOPWORDS = new Set(["the", "a", "an", "and", "of", "in", "for", "on"]);
 // Country/region tags that releases of a show put straight after the title ("The.Office.US.S05E10").
 const COUNTRY_TAGS = new Set(["us", "uk", "au", "nz", "ca"]);
@@ -339,7 +336,6 @@ function normalizeSettings(raw: Record<string, unknown>): EasynewsSettings {
 
   return {
     username: str(raw.username, DEFAULT_SETTINGS.username),
-    advancedSearch: bool(raw.advancedSearch, DEFAULT_SETTINGS.advancedSearch),
     sortOrder: sortRaw === "relevance" || sortRaw === "newest" ? sortRaw : "size",
     minSizeMb: num(raw.minSizeMb, DEFAULT_SETTINGS.minSizeMb, 0, 500000),
     minDurationSec: num(raw.minDurationSec, DEFAULT_SETTINGS.minDurationSec, 0, 86400),
@@ -922,7 +918,7 @@ function buildSearchUrl(query: string, settings: EasynewsSettings, perPage: numb
     ["u", "1"],
     ["chxu", "1"],
     ["chxgx", "1"],
-    ["st", settings.advancedSearch ? "adv" : "basic"],
+    ["st", "basic"],
     ["gps", query],
     ["vv", "1"],
     ["safeO", "0"],
@@ -930,9 +926,6 @@ function buildSearchUrl(query: string, settings: EasynewsSettings, perPage: numb
     ["s1d", "-"],
   ];
   if (s2) params.push(["s2", s2], ["s2d", "-"]);
-  if (settings.advancedSearch) {
-    params.push(["gx", "1"], ["sS", "3"], ["spamf", "1"], ["fex", ADV_FILE_EXTS]);
-  }
   let qs = params.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
   if (fileType) qs += `&fty%5B%5D=${encodeURIComponent(fileType)}`;
 
@@ -1068,7 +1061,7 @@ function searchCacheKey(query: string, settings: EasynewsSettings, perPage: numb
   return "sc6:" + fnv1aHex([
     query.toLowerCase(),
     "3.0",
-    settings.advancedSearch ? "1" : "0",
+    "0", // advanced-search slot, always off; unchanged so cached entries stay valid
     settings.sortOrder,
     "1", // page number; unchanged so cached entries stay valid
     String(perPage),
@@ -2291,20 +2284,6 @@ function runQueryPipeline(
       rawCount += fb.rawCount;
       candidates = fb.candidates;
     }
-    if (candidates.length === 0 && settings.advancedSearch) {
-      usedFallback = true;
-      const basicSettings: EasynewsSettings = { ...settings, advancedSearch: false };
-      const basicQueries = [qOut];
-      const unstrippedFull = sanitizeOutboundQuery(rawQuery);
-      if (unstrippedFull && !basicQueries.includes(unstrippedFull)) basicQueries.push(unstrippedFull);
-      const basicFetched = fetchEasynewsQueries(basicQueries, basicSettings, auth, Math.min(perPage, 100), callBudgetTimeoutMs(6000), bypassCache);
-      const basicPayloads: SearchPayload[] = [];
-      for (const item of basicFetched) {
-        rawCount += item.payload.rows.length;
-        basicPayloads.push(item.payload);
-      }
-      candidates = filterAndMapPayloads(basicPayloads, filterSettings, queryMeta, queryTokens, rawQuery, yearCtx);
-    }
   }
 
   return {
@@ -2511,14 +2490,6 @@ function handleStream(req: Request) {
       if (fbEntries.length > 0 && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {
         const fb = runFallbackEntries(fbEntries, settings, settings, queryMeta, auth, 100, false, parsed.countries);
         candidates = fb.candidates;
-      }
-      if (candidates.length === 0 && settings.advancedSearch && callBudgetLeftMs() >= MIN_FOLLOWUP_BUDGET_MS) {
-        const basicSettings: EasynewsSettings = { ...settings, advancedSearch: false };
-        const basicQueries = [qOut];
-        const unstrippedFull = sanitizeOutboundQuery(rawQuery);
-        if (unstrippedFull && !basicQueries.includes(unstrippedFull)) basicQueries.push(unstrippedFull);
-        const basicFetched = fetchEasynewsQueries(basicQueries, basicSettings, auth, 100, callBudgetTimeoutMs(6000), false);
-        candidates = filterAndMapPayloads(basicFetched.map((f) => f.payload), settings, queryMeta, queryTokens, rawQuery, yearCtx);
       }
     } catch {
       // Keep the main search's answer.
@@ -2801,7 +2772,7 @@ function handleOverview() {
           video: r.video || "-",
           subs: r.subs || "-",
         })),
-        endpoint: "Endpoint: Easynews 3.0" + (settings.advancedSearch ? " (advanced)" : ""),
+        endpoint: "Endpoint: Easynews 3.0",
         sortOrder: `Sort order: ${settings.sortOrder}`,
         activeFilters: `Active filters: ${activeFilters}`,
       },
