@@ -15,7 +15,7 @@ You need an Easynews account.
 3. Open the plugin's settings and enter your Easynews username and password. Ether stores them; they are not part of this repository.
 4. Press Test. It reports whether Easynews accepted the login and shows a sample search.
 
-If Easynews rejects the login later, the plugin shows "Needs attention" with the reason until a search or Test succeeds again.
+If Easynews rejects the login later, the plugin reports an attention status with that reason until a search or Test succeeds again.
 
 If this plugin is listed in Ether's Plugins → Marketplace, you can install it from there instead.
 
