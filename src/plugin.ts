@@ -77,6 +77,10 @@ const NOISE_WORDS = new Set(["remastered", "extended", "uncut", "director", "cut
 
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const IMDB_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// A failed Cinemeta lookup is remembered briefly (separate keys, so a stored
+// success is never replaced) and at most this many are kept.
+const IMDB_MISS_TTL_MS = 2 * 60 * 1000;
+const MAX_IMDB_MISS_ENTRIES = 300;
 // Stream links stay openable for the newest MAX_BATCH_ENTRIES searches. Ether
 // searches ahead (next episodes, other titles, other users), so keep plenty.
 const MAX_BATCH_ENTRIES = 200;
@@ -682,6 +686,13 @@ function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): 
     // Ignore cache errors.
   }
 
+  try {
+    const missRaw = ether.kv.get("imdbmiss:" + imdbId);
+    if (missRaw && Date.now() - Number(JSON.parse(missRaw)?.ts || 0) < IMDB_MISS_TTL_MS) return null;
+  } catch {
+    // Ignore cache errors.
+  }
+
   const types = mediaType === "movie" ? ["movie", "series"] : ["series", "movie"];
   for (const t of types) {
     try {
@@ -707,10 +718,39 @@ function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): 
         }
       }
     } catch {
-      // Try next type.
+      // Cinemeta did not answer (timeout or network error): do not spend
+      // another timeout on the other type.
+      break;
     }
   }
+  writeImdbMiss(imdbId);
   return null;
+}
+
+function writeImdbMiss(imdbId: string): void {
+  try {
+    const keys = ether.kv.list("imdbmiss:");
+    if (Array.isArray(keys) && keys.length >= MAX_IMDB_MISS_ENTRIES) {
+      // Drop expired misses first, then random ones; they live 2 minutes.
+      const live: string[] = [];
+      for (const k of keys) {
+        let expired = false;
+        try {
+          expired = Date.now() - Number(JSON.parse(ether.kv.get(k) || "{}")?.ts || 0) >= IMDB_MISS_TTL_MS;
+        } catch {
+          expired = true;
+        }
+        if (expired) ether.kv.delete(k);
+        else live.push(k);
+      }
+      while (live.length >= MAX_IMDB_MISS_ENTRIES) {
+        ether.kv.delete(live.splice(Math.floor(Math.random() * live.length), 1)[0]);
+      }
+    }
+    ether.kv.put("imdbmiss:" + imdbId, JSON.stringify({ miss: true, ts: Date.now() }));
+  } catch {
+    // Non-fatal.
+  }
 }
 
 function parseStreamRequest(req: Request): ParsedRequest | null {
