@@ -86,3 +86,27 @@ test("apostrophe handling does not match a different title", () => {
   assert.equal(finds("Don.Look.Down.2021.1080p.WEB.x264.mkv", "Don't Look Up", "2021"), false);
   assert.equal(finds("Don.t.Look.Up.2015.1080p.WEB.x264.mkv", "Don't Look Up", "2021"), false);
 });
+
+// A film whose TITLE is a year: the title number is never the release year, and +-1 must not
+// let the title number pass for a neighbouring release year.
+test("numeric titles: exact and one-off release years match", () => {
+  assert.ok(finds("2012.2009.1080p.BluRay.x264.mkv", "2012", "2009"));
+  assert.ok(finds("2012.2010.1080p.BluRay.x264.mkv", "2012", "2009"));
+  assert.ok(finds("1917.2019.1080p.BluRay.x264.mkv", "1917", "2019"));
+  assert.ok(finds("1917.2020.1080p.BluRay.x264.mkv", "1917", "2019"));
+  assert.ok(finds("1941.1979.1080p.BluRay.x264.mkv", "1941", "1979"));
+  assert.ok(finds("2046.2004.1080p.BluRay.x264.mkv", "2046", "2004"));
+});
+test("numeric titles: a release labelled with the neighbouring title number is not this film", () => {
+  assert.equal(finds("2011.2009.1080p.BluRay.x264.mkv", "2012", "2009"), false);
+  assert.equal(finds("2013.2009.1080p.BluRay.x264.mkv", "2012", "2009"), false);
+  assert.equal(finds("2012.2011.1080p.BluRay.x264.mkv", "2012", "2009"), false);
+  assert.equal(finds("2012.2013.1080p.BluRay.x264.mkv", "2012", "2009"), false);
+  assert.equal(finds("1918.2019.1080p.BluRay.x264.mkv", "1917", "2019"), false);
+  assert.equal(finds("1917.2021.1080p.BluRay.x264.mkv", "1917", "2019"), false);
+  assert.equal(finds("2047.2004.1080p.BluRay.x264.mkv", "2046", "2004"), false);
+});
+test("numeric titles: a year-less release named only with the title number", () => {
+  assert.ok(finds("2012.1080p.BluRay.x264.mkv", "2012", "2009"));
+  assert.equal(finds("2011.1080p.BluRay.x264.mkv", "2012", "2009"), false);
+});
