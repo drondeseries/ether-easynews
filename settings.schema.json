@@ -79,13 +79,6 @@
     },
     {
       "default": true,
-      "hint": "$t:strict_match_hint",
-      "key": "strictMatch",
-      "kind": "bool",
-      "label": "$t:strict_match_label"
-    },
-    {
-      "default": true,
       "hint": "$t:strip_stopwords_hint",
       "key": "stripStopwords",
       "kind": "bool",

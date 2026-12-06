@@ -17,6 +17,7 @@ const STALE: Record<string, unknown> = {
   excludeRegex: "(", // used to be a validation error
   queryReplace: "Old=>New",
   transliterateNorwegian: true,
+  strictMatch: false,
   customTitles: "{broken", // used to be a validation error
 };
 

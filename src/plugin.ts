@@ -18,7 +18,6 @@ type EasynewsSettings = {
   allowPassworded: boolean;
   dedupKeepNewest: boolean;
   ignoreSeasonPacks: boolean;
-  strictMatch: boolean;
   stripStopwords: boolean;
   fallbackSearch: boolean;
   maxResults: number;
@@ -33,7 +32,6 @@ const DEFAULT_SETTINGS: EasynewsSettings = {
   allowPassworded: false,
   dedupKeepNewest: true,
   ignoreSeasonPacks: true,
-  strictMatch: true,
   stripStopwords: true,
   fallbackSearch: true,
   maxResults: 25,
@@ -331,7 +329,6 @@ function normalizeSettings(raw: Record<string, unknown>): EasynewsSettings {
     allowPassworded: bool(raw.allowPassworded, DEFAULT_SETTINGS.allowPassworded),
     dedupKeepNewest: bool(raw.dedupKeepNewest, DEFAULT_SETTINGS.dedupKeepNewest),
     ignoreSeasonPacks: bool(raw.ignoreSeasonPacks, DEFAULT_SETTINGS.ignoreSeasonPacks),
-    strictMatch: bool(raw.strictMatch, DEFAULT_SETTINGS.strictMatch),
     stripStopwords: bool(raw.stripStopwords, DEFAULT_SETTINGS.stripStopwords),
     fallbackSearch: bool(raw.fallbackSearch, DEFAULT_SETTINGS.fallbackSearch),
     maxResults: num(raw.maxResults, DEFAULT_SETTINGS.maxResults, 1, 100),
@@ -1349,11 +1346,11 @@ function withoutCountryTag(titleWords: string[], queryWords: string[], countries
   return titleWords.slice(0, at).concat(titleWords.slice(at + 1));
 }
 
-function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: YearContext): boolean {
+function matchesTitle(title: string, query: string, yearCtx?: YearContext): boolean {
   if (!query) return true;
   // A release may spell the apostrophe as a separator ("Don.t.Look.Up"): also
   // try the request with each apostrophe replaced by a space.
-  if (/['\u2019`]/.test(query) && matchesTitle(title, query.replace(/['\u2019`]/g, " "), strict, yearCtx)) return true;
+  if (/['\u2019`]/.test(query) && matchesTitle(title, query.replace(/['\u2019`]/g, " "), yearCtx)) return true;
   const ctx = yearCtx || yearContextFromPhrase(query);
   const sQuery = sanitizeTitle(query);
   const sTitle = sanitizeTitle(title);
@@ -1362,73 +1359,49 @@ function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: Y
   const sePat = /\bs\d+\s*e\s*\d+(?:\s*e\s*\d+)*\b|(?<!\d\.)\b\d{1,2}\s*x\s*\d{1,4}\b|\bseason\s*\d+|\bep(?:isode)?\s*\d+|\bs\d+\b/i;
   const mainQuery = sQuery.split(sePat)[0].trim();
 
-  if (strict) {
-    if (sePat.test(sQuery)) {
-      if (sTitle === mainQuery) return true;
-      const seMatch = sePat.exec(sTitle);
-      if (!seMatch) return false;
-      const titleBeforeSe = sTitle.slice(0, seMatch.index).trim();
-      if (titleBeforeSe === mainQuery) return true;
-      const titleNoYear = withoutReleaseYears(titleBeforeSe, ctx);
-      if (titleNoYear === mainQuery) return true;
-      const queryWords = mainQuery.split(/\s+/).filter(Boolean);
-      const titleWords = withoutCountryTag(titleNoYear.split(/\s+/).filter(Boolean), queryWords, ctx.countries);
-      if (titleWords.length > queryWords.length) {
-        const extra = titleWords.filter((w) => !queryWords.includes(w));
-        if (!extra.every((w) => NOISE_WORDS.has(w))) return false;
-      }
-      if (titleWords.length < queryWords.length) return false;
-      return queryWords.every((w, i) => titleWords[i] === w);
+  if (sePat.test(sQuery)) {
+    if (sTitle === mainQuery) return true;
+    const seMatch = sePat.exec(sTitle);
+    if (!seMatch) return false;
+    const titleBeforeSe = sTitle.slice(0, seMatch.index).trim();
+    if (titleBeforeSe === mainQuery) return true;
+    const titleNoYear = withoutReleaseYears(titleBeforeSe, ctx);
+    if (titleNoYear === mainQuery) return true;
+    const queryWords = mainQuery.split(/\s+/).filter(Boolean);
+    const titleWords = withoutCountryTag(titleNoYear.split(/\s+/).filter(Boolean), queryWords, ctx.countries);
+    if (titleWords.length > queryWords.length) {
+      const extra = titleWords.filter((w) => !queryWords.includes(w));
+      if (!extra.every((w) => NOISE_WORDS.has(w))) return false;
     }
-
-    const parsed = parseTorrentTitle(title, ctx);
-    if (!parsed.title) return false;
-    const sParsed = sanitizeTitle(parsed.title);
-    // Remove only release years: a year-like number can be the title itself
-    // ("2012", "1984") or part of it ("Wonder Woman 1984").
-    if (ctx.year && parsed.year && parsed.year !== ctx.year) return false;
-    const qNoYear = withoutReleaseYears(sQuery, ctx) || sQuery;
-    const pNoYear = withoutReleaseYears(sParsed, ctx) || sParsed;
-
-    if (sParsed === sQuery || (pNoYear && pNoYear === qNoYear)) return true;
-
-    const pWords = pNoYear.split(/\s+/).filter(Boolean);
-    const qWords = (qNoYear || sQuery).split(/\s+/).filter(Boolean);
-    if (pWords.length === 0 || qWords.length === 0) return false;
-
-    const sigP = pWords.filter((w) => !STOPWORDS.has(w));
-    const sigQ = qWords.filter((w) => !STOPWORDS.has(w));
-    const cmpP = sigP.length > 0 && sigQ.length > 0 ? sigP : pWords;
-    const cmpQ = sigP.length > 0 && sigQ.length > 0 ? sigQ : qWords;
-
-    const extra = cmpP.filter((w) => !cmpQ.includes(w));
-    if (extra.length > 0 && !extra.every((w) => NOISE_WORDS.has(w))) {
-      return false;
-    }
-    return cmpQ.every((w) => cmpP.includes(w));
+    if (titleWords.length < queryWords.length) return false;
+    return queryWords.every((w, i) => titleWords[i] === w);
   }
 
-  const seLoose = sePat.exec(sQuery);
-  if (seLoose) {
-    const qm = extractReleaseMarkers(seLoose[0]);
-    if (qm.season !== undefined && qm.episode !== undefined) {
-      const tm = extractReleaseMarkers(title);
-      if (tm.season !== qm.season) return false;
-      if (tm.episode !== qm.episode && !(tm.episodes && tm.episodes.includes(qm.episode))) return false;
-    } else if (!sTitle.includes(seLoose[0].toLowerCase())) return false;
-    const nameWords = sQuery.replace(sePat, " ").split(/\s+/).filter((w) => w.length > 2);
-    if (nameWords.length === 0) return true;
-    const matched = nameWords.filter((w) => sTitle.includes(w)).length;
-    return matched / nameWords.length >= 0.7;
-  }
+  const parsed = parseTorrentTitle(title, ctx);
+  if (!parsed.title) return false;
+  const sParsed = sanitizeTitle(parsed.title);
+  // Remove only release years: a year-like number can be the title itself
+  // ("2012", "1984") or part of it ("Wonder Woman 1984").
+  if (ctx.year && parsed.year && parsed.year !== ctx.year) return false;
+  const qNoYear = withoutReleaseYears(sQuery, ctx) || sQuery;
+  const pNoYear = withoutReleaseYears(sParsed, ctx) || sParsed;
 
-  const queryWords = sQuery.split(/\s+/).filter(Boolean);
-  const sigWords = queryWords.filter((w) => w.length > 2);
-  if (queryWords.length > 1 && sigWords.length > 0) {
-    const matched = sigWords.filter((w) => sTitle.includes(w)).length;
-    return matched / sigWords.length >= 0.7;
+  if (sParsed === sQuery || (pNoYear && pNoYear === qNoYear)) return true;
+
+  const pWords = pNoYear.split(/\s+/).filter(Boolean);
+  const qWords = (qNoYear || sQuery).split(/\s+/).filter(Boolean);
+  if (pWords.length === 0 || qWords.length === 0) return false;
+
+  const sigP = pWords.filter((w) => !STOPWORDS.has(w));
+  const sigQ = qWords.filter((w) => !STOPWORDS.has(w));
+  const cmpP = sigP.length > 0 && sigQ.length > 0 ? sigP : pWords;
+  const cmpQ = sigP.length > 0 && sigQ.length > 0 ? sigQ : qWords;
+
+  const extra = cmpP.filter((w) => !cmpQ.includes(w));
+  if (extra.length > 0 && !extra.every((w) => NOISE_WORDS.has(w))) {
+    return false;
   }
-  return sigWords.every((w) => sTitle.includes(w));
+  return cmpQ.every((w) => cmpP.includes(w));
 }
 
 function normalizeDisplayTitle(row: SlimRow): string {
@@ -1646,7 +1619,7 @@ function filterAndMapPayloads(
         if (junk) continue;
       }
 
-      if (settings.strictMatch && !matchesTitle(title, strictPhrase, true, ctx)) continue;
+      if (!matchesTitle(title, strictPhrase, ctx)) continue;
 
       // An air year after the episode marker is not the show's year.
       let relYear = titleMeta.year;
@@ -2014,7 +1987,6 @@ function runQueryPipeline(
         minDurationSec: 0,
         discardLowQuality: false,
         allowPassworded: true,
-        strictMatch: false,
       }
     : settings;
 
@@ -2025,7 +1997,11 @@ function runQueryPipeline(
     rawCount += f.payload.rows.length;
     payloads.push(f.payload);
   }
-  let candidates = filterAndMapPayloads(payloads, filterSettings, queryMeta, queryTokens, rawQuery, yearCtx);
+  let candidates = filterAndMapPayloads(
+    payloads, filterSettings, queryMeta, queryTokens,
+    bypassFilters ? "" : rawQuery, // an empty phrase matches every title
+    yearCtx,
+  );
   let usedFallback = false;
 
   if (!bypassFilters && candidates.length === 0 && settings.fallbackSearch) {
@@ -2398,7 +2374,6 @@ function handleOverview() {
   const authFailed = hasCreds && authFailedFlag();
   const activeFilters = [
     settings.discardLowQuality ? "TRaSH filter" : "",
-    settings.strictMatch ? "Strict match" : "",
     settings.stripStopwords ? "Strip stopwords" : "",
     settings.dedupKeepNewest ? "Keep newest dupes" : "",
     settings.ignoreSeasonPacks ? "Skip season packs" : "",
@@ -2513,7 +2488,7 @@ function handleOverview() {
                 key: "bypassFilters",
                 label: "Show unfiltered Easynews video hits",
                 kind: "bool",
-                help: "Skip size, duration, strict title, and TRaSH filters to see raw Easynews results.",
+                help: "Skip size, duration, title match, and TRaSH filters to see raw Easynews results.",
               },
             ],
           },

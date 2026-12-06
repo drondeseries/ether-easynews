@@ -56,7 +56,7 @@ function row(fn: string, over: Record<string, unknown> = {}) {
     vcodec: "", acodec: "", bps: 0, ...over,
   };
 }
-const settings = (over: Record<string, unknown> = {}) => I.normalizeSettings({ username: "u", strictMatch: false, ...over });
+const settings = (over: Record<string, unknown> = {}) => I.normalizeSettings({ username: "u", ...over });
 function filter(names: string[], query: string, over: Record<string, unknown> = {}) {
   const payload = { downURL: "https://dl.example.invalid", dlFarm: "f", dlPort: "443", sid: "s", rows: names.map((n) => row(n)) };
   const tokens = new Set<string>(I.tokenize(query));

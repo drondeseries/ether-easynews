@@ -40,70 +40,65 @@ test("isTokenSubset: a bare season token matches an sXXeYY token", () => {
   assert.equal(I.isTokenSubset(new Set(["show", "s02"]), new Set(["show", "s01e05"])), false);
 });
 
-type Case = [title: string, query: string, strict: boolean, want: boolean, note?: string];
+type Case = [title: string, query: string, want: boolean, note?: string];
 const matchCases: Case[] = [
-  // strict mode, movies
-  ["The.Matrix.1999.1080p.BluRay.x264.mkv", "The Matrix 1999", true, true],
-  ["The.Matrix.1999.1080p.BluRay.x264.mkv", "The Matrix", true, true],
-  ["Matrix.1999.1080p.BluRay.x264.mkv", "The Matrix", true, true, "stopwords are ignored"],
-  ["The.Matrix.Reloaded.2003.1080p.BluRay.x264.mkv", "The Matrix", true, false, "a longer title that only contains the query"],
-  ["The.Matrix.1999.1080p.mkv", "The Matrix 2003", true, false, "wrong year"],
-  ["The.Matrix.Extended.1999.1080p.mkv", "The Matrix", true, true, "noise words are allowed"],
-  ["Tom.and.Jerry.2021.1080p.WEB-DL.mkv", "Tom & Jerry", true, true, "& vs and"],
-  ["Tom.&.Jerry.2021.1080p.WEB-DL.mkv", "Tom and Jerry", true, true],
-  ["Schindlers.List.1993.1080p.BluRay.mkv", "Schindler's List", true, true, "apostrophe"],
-  ["Amelie.2001.1080p.BluRay.mkv", "Amélie", true, true, "accents"],
-  ["Wall.E.2008.1080p.BluRay.mkv", "WALL·E", true, true, "punctuation"],
-  ["Wonder.Woman.1984.2020.1080p.BluRay.mkv", "Wonder Woman 1984", true, true, "title that contains a year"],
-  ["Wonder.Woman.2017.1080p.BluRay.mkv", "Wonder Woman 1984", true, false, "other film with the same start"],
-  ["1917.2019.1080p.BluRay.x264.mkv", "1917", true, true, "title that is a year"],
-  ["Blade.Runner.2049.2017.1080p.BluRay.mkv", "Blade Runner 2049", true, true],
-  ["Blade.Runner.1982.Final.Cut.1080p.mkv", "Blade Runner 2049", true, false],
-  ["Alien.Resurrection.1997.1080p.mkv", "Alien", true, false, "sequel title"],
-  ["Toy.Story.2.1999.1080p.mkv", "Toy Story 2", true, true, "sequel number is part of the title"],
-  ["Toy.Story.1995.1080p.mkv", "Toy Story 2", true, false],
-  // strict mode, episodes
-  ["Show.Name.S01E02.1080p.WEB-DL.mkv", "Show Name S01E02", true, true],
-  ["Show.Name.2019.S01E02.1080p.WEB-DL.mkv", "Show Name S01E02", true, true, "show year before the marker"],
-  ["Show.Name.S01E03.1080p.WEB-DL.mkv", "Show Name S01E02", true, true, "episode numbers are checked later, not here"],
-  ["Other.Show.S01E02.1080p.mkv", "Show Name S01E02", true, false],
-  ["Show.Name.1080p.mkv", "Show Name S01E02", true, false, "no episode marker"],
-  // loose mode
-  ["The.Matrix.Reloaded.2003.1080p.BluRay.mkv", "The Matrix", false, true, "loose accepts a longer title"],
-  ["Completely.Different.2003.1080p.mkv", "The Matrix", false, false],
-  ["Show.Name.S01E02.1080p.mkv", "Show Name S01E02", false, true],
-  ["Show.Name.S02E02.1080p.mkv", "Show Name S01E02", false, false],
+  // movies
+  ["The.Matrix.1999.1080p.BluRay.x264.mkv", "The Matrix 1999", true],
+  ["The.Matrix.1999.1080p.BluRay.x264.mkv", "The Matrix", true],
+  ["Matrix.1999.1080p.BluRay.x264.mkv", "The Matrix", true, "stopwords are ignored"],
+  ["The.Matrix.Reloaded.2003.1080p.BluRay.x264.mkv", "The Matrix", false, "a longer title that only contains the query"],
+  ["The.Matrix.1999.1080p.mkv", "The Matrix 2003", false, "wrong year"],
+  ["The.Matrix.Extended.1999.1080p.mkv", "The Matrix", true, "noise words are allowed"],
+  ["Tom.and.Jerry.2021.1080p.WEB-DL.mkv", "Tom & Jerry", true, "& vs and"],
+  ["Tom.&.Jerry.2021.1080p.WEB-DL.mkv", "Tom and Jerry", true],
+  ["Schindlers.List.1993.1080p.BluRay.mkv", "Schindler's List", true, "apostrophe"],
+  ["Amelie.2001.1080p.BluRay.mkv", "Amélie", true, "accents"],
+  ["Wall.E.2008.1080p.BluRay.mkv", "WALL·E", true, "punctuation"],
+  ["Wonder.Woman.1984.2020.1080p.BluRay.mkv", "Wonder Woman 1984", true, "title that contains a year"],
+  ["Wonder.Woman.2017.1080p.BluRay.mkv", "Wonder Woman 1984", false, "other film with the same start"],
+  ["1917.2019.1080p.BluRay.x264.mkv", "1917", true, "title that is a year"],
+  ["Blade.Runner.2049.2017.1080p.BluRay.mkv", "Blade Runner 2049", true],
+  ["Blade.Runner.1982.Final.Cut.1080p.mkv", "Blade Runner 2049", false],
+  ["Alien.Resurrection.1997.1080p.mkv", "Alien", false, "sequel title"],
+  ["Toy.Story.2.1999.1080p.mkv", "Toy Story 2", true, "sequel number is part of the title"],
+  ["Toy.Story.1995.1080p.mkv", "Toy Story 2", false],
+  // episodes
+  ["Show.Name.S01E02.1080p.WEB-DL.mkv", "Show Name S01E02", true],
+  ["Show.Name.2019.S01E02.1080p.WEB-DL.mkv", "Show Name S01E02", true, "show year before the marker"],
+  ["Show.Name.S01E03.1080p.WEB-DL.mkv", "Show Name S01E02", true, "episode numbers are checked later, not here"],
+  ["Other.Show.S01E02.1080p.mkv", "Show Name S01E02", false],
+  ["Show.Name.1080p.mkv", "Show Name S01E02", false, "no episode marker"],
 ];
-for (const [title, query, strict, want, note] of matchCases) {
-  test(`matchesTitle ${strict ? "strict" : "loose"}: ${title} vs "${query}" -> ${want}${note ? " (" + note + ")" : ""}`, () => {
-    assert.equal(I.matchesTitle(title, query, strict), want);
+for (const [title, query, want, note] of matchCases) {
+  test(`matchesTitle: ${title} vs "${query}" -> ${want}${note ? " (" + note + ")" : ""}`, () => {
+    assert.equal(I.matchesTitle(title, query), want);
   });
 }
 
 test("matchesTitle: the title '2012' (a year-like number) with the request year", () => {
   const ctx = I.yearContextFromTitle("2012", 2009);
-  assert.equal(I.matchesTitle("2012.2009.1080p.BluRay.x264.mkv", "2012", true, ctx), true);
-  assert.equal(I.matchesTitle("2012.2010.1080p.BluRay.x264.mkv", "2012", true, ctx), false);
+  assert.equal(I.matchesTitle("2012.2009.1080p.BluRay.x264.mkv", "2012", ctx), true);
+  assert.equal(I.matchesTitle("2012.2010.1080p.BluRay.x264.mkv", "2012", ctx), false);
 });
 
 test("matchesTitle with an empty query matches everything", () => {
-  assert.equal(I.matchesTitle("Anything.2020.mkv", "", true), true);
+  assert.equal(I.matchesTitle("Anything.2020.mkv", ""), true);
 });
 
 test("matchesTitle uses the supplied year context for a title that is a year", () => {
   const ctx = I.yearContextFromTitle("1917", 2019);
-  assert.equal(I.matchesTitle("1917.2019.1080p.mkv", "1917", true, ctx), true);
-  assert.equal(I.matchesTitle("1917.2020.1080p.mkv", "1917", true, ctx), false);
+  assert.equal(I.matchesTitle("1917.2019.1080p.mkv", "1917", ctx), true);
+  assert.equal(I.matchesTitle("1917.2020.1080p.mkv", "1917", ctx), false);
 });
 
 test("matchesTitle: the movie year is exact; apostrophe spellings", () => {
   const ctx = I.yearContextFromTitle("Blue Harbor", 2019);
-  assert.equal(I.matchesTitle("Blue.Harbor.2019.1080p.mkv", "Blue Harbor 2019", true, ctx), true);
-  assert.equal(I.matchesTitle("Blue.Harbor.2020.1080p.mkv", "Blue Harbor 2019", true, ctx), false);
-  assert.equal(I.matchesTitle("Blue.Harbor.2018.1080p.mkv", "Blue Harbor 2019", true, ctx), false);
-  assert.equal(I.matchesTitle("Don.t.Look.Up.2021.mkv", "Don't Look Up 2021", true), true);
-  assert.equal(I.matchesTitle("Don.t.Look.Up.2021.mkv", "Don’t Look Up 2021", true), true);
-  assert.equal(I.matchesTitle("Don.t.Look.Down.2021.mkv", "Don't Look Up 2021", true), false);
+  assert.equal(I.matchesTitle("Blue.Harbor.2019.1080p.mkv", "Blue Harbor 2019", ctx), true);
+  assert.equal(I.matchesTitle("Blue.Harbor.2020.1080p.mkv", "Blue Harbor 2019", ctx), false);
+  assert.equal(I.matchesTitle("Blue.Harbor.2018.1080p.mkv", "Blue Harbor 2019", ctx), false);
+  assert.equal(I.matchesTitle("Don.t.Look.Up.2021.mkv", "Don't Look Up 2021"), true);
+  assert.equal(I.matchesTitle("Don.t.Look.Up.2021.mkv", "Don’t Look Up 2021"), true);
+  assert.equal(I.matchesTitle("Don.t.Look.Down.2021.mkv", "Don't Look Up 2021"), false);
 });
 
 // A country tag directly after the full title, before the episode marker, is accepted only for a
@@ -137,12 +132,12 @@ const countryCases: Array<[string, string, string[] | undefined, boolean]> = [
 for (const [title, query, countries, want] of countryCases) {
   test(`matchesTitle strict country tag: ${title} vs "${query}" countries=${JSON.stringify(countries)} -> ${want}`, () => {
     const ctx = countries ? { ...I.yearContextFromPhrase(query), countries } : undefined;
-    assert.equal(I.matchesTitle(title, query, true, ctx), want);
+    assert.equal(I.matchesTitle(title, query, ctx), want);
   });
 }
 test("matchesTitle strict: request 'Us' 2019 with its year", () => {
-  assert.equal(I.matchesTitle("Us.2019.1080p.BluRay.mkv", "Us 2019", true), true);
-  assert.equal(I.matchesTitle("Us.And.Them.2019.1080p.mkv", "Us 2019", true), false);
+  assert.equal(I.matchesTitle("Us.2019.1080p.BluRay.mkv", "Us 2019"), true);
+  assert.equal(I.matchesTitle("Us.And.Them.2019.1080p.mkv", "Us 2019"), false);
 });
 
 // Guard: with a country tag accepted, a tagged file of another country's show must not pass.
@@ -153,7 +148,7 @@ function strictSeries(names: string[], query: string, year?: number, countries?:
     vcodec: "", acodec: "", bps: 0,
   });
   const payload = { downURL: "https://dl.example.invalid", dlFarm: "f", dlPort: "443", sid: "s", rows: names.map(row) };
-  const settings = I.normalizeSettings({ username: "u", strictMatch: true });
+  const settings = I.normalizeSettings({ username: "u" });
   const meta = I.extractReleaseMarkers(query);
   const ctx = I.yearContextFromTitle("The Office", year);
   if (countries) ctx.countries = countries;
@@ -174,13 +169,13 @@ test("country tag without a release year: only the tag the show is known to have
 });
 test("request title with its own country tag rejects a different tag", () => {
   for (const q of ["The Office UK S05E10", "The Office (UK) S05E10"]) {
-    assert.equal(I.matchesTitle("The.Office.US.S05E10.mkv", q, true), false, q);
-    assert.equal(I.matchesTitle("The.Office.UK.S05E10.mkv", q, true), true, q);
-    assert.equal(I.matchesTitle("The.Office.S05E10.mkv", q, true), false, q + " untagged: strict as before");
+    assert.equal(I.matchesTitle("The.Office.US.S05E10.mkv", q), false, q);
+    assert.equal(I.matchesTitle("The.Office.UK.S05E10.mkv", q), true, q);
+    assert.equal(I.matchesTitle("The.Office.S05E10.mkv", q), false, q + " untagged: strict as before");
   }
 });
 test("country tag + episode marker boundary: S05E10 matches, S05E1080p (4-digit run) does not", () => {
   const ctx = { ...I.yearContextFromPhrase("The Office S05E10"), countries: US };
-  assert.equal(I.matchesTitle("The.Office.US.S05E10.1080p.mkv", "The Office S05E10", true, ctx), true);
-  assert.equal(I.matchesTitle("The.Office.US.S05E1080p.mkv", "The Office S05E10", true, ctx), false);
+  assert.equal(I.matchesTitle("The.Office.US.S05E10.1080p.mkv", "The Office S05E10", ctx), true);
+  assert.equal(I.matchesTitle("The.Office.US.S05E1080p.mkv", "The Office S05E10", ctx), false);
 });

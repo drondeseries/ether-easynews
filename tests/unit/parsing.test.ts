@@ -115,20 +115,18 @@ test("normalizeSettings: defaults for empty input", () => {
   assert.equal(s.minSizeMb, 100);
   assert.equal(s.minDurationSec, 360);
   assert.equal(s.maxResults, 25);
-  assert.equal(s.strictMatch, true);
 });
 
 test("normalizeSettings: values are clamped and coerced", () => {
   const s = I.normalizeSettings({
     username: "  bob  ", sortOrder: "newest", minSizeMb: "250", minDurationSec: -5, maxResults: 0,
-    strictMatch: "no", discardLowQuality: "maybe",
+    discardLowQuality: "maybe",
   });
   assert.equal(s.username, "bob");
   assert.equal(s.sortOrder, "newest");
   assert.equal(s.minSizeMb, 250);
   assert.equal(s.minDurationSec, 0);
   assert.equal(s.maxResults, 1);
-  assert.equal(s.strictMatch, false);
   assert.equal(s.discardLowQuality, true, "an unknown string keeps the default");
 });
 
