@@ -1162,6 +1162,50 @@ function fanoutResponse(entry: FetchManyEntry | undefined): { status: number; bo
   return null;
 }
 
+// Bad-credentials memory: set when Easynews answers 401/403 to a real call.
+// The KV entry holds only a timestamp. Nothing derived from the username or
+// password is stored (plugin KV is not sealed, so even a hash would be an
+// offline guess oracle). Because of that it cannot tell a changed login from
+// the old one, so it is cleared explicitly: in /ether/configure (the host
+// calls it when settings are saved and when the runtime starts), on any 2xx
+// search answer and on a good Test. Limit: a search answered from the cache
+// makes no Easynews call, so it neither sets nor clears the flag; the next
+// uncached search, a Test, or a settings save does.
+const AUTH_FAILED_KEY = "auth_failed";
+const AUTH_FAILED_MESSAGE =
+  "Easynews refused the login (HTTP 401 or 403). Check the username and password, and that the account is active.";
+const TIMEOUT_MESSAGE = "Easynews did not answer in time; try again.";
+
+function markAuthFailed(): void {
+  try {
+    ether.kv.put(AUTH_FAILED_KEY, String(Date.now()));
+  } catch {
+    // Non-fatal.
+  }
+}
+
+function clearAuthFailed(): void {
+  try {
+    if (ether.kv.get(AUTH_FAILED_KEY)) ether.kv.delete(AUTH_FAILED_KEY);
+  } catch {
+    // Non-fatal.
+  }
+}
+
+function authFailedFlag(): boolean {
+  try {
+    return Boolean(ether.kv.get(AUTH_FAILED_KEY));
+  } catch {
+    return false;
+  }
+}
+
+// Message for a failed Test or Run search: never the raw host-fault text.
+function userFacingError(e: unknown, fallback: string): string {
+  if (isTimeoutFault(e)) return TIMEOUT_MESSAGE;
+  return cleanErrorMessage((e as { message?: unknown })?.message, fallback);
+}
+
 function fetchEasynewsQueries(
   queries: string[],
   settings: EasynewsSettings,
@@ -1198,12 +1242,14 @@ function fetchEasynewsQueries(
     }
     if (resp) {
       if (resp.status === 401 || resp.status === 403) {
-        if (!haveCached) throw { status: 502, code: "auth", message: "Easynews rejected the configured username or password." };
+        markAuthFailed();
+        if (!haveCached) throw { status: 502, code: "auth", message: AUTH_FAILED_MESSAGE };
       } else if (resp.status === 429) {
         if (!haveCached) throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
       } else if (resp.status < 200 || resp.status >= 300) {
         if (!haveCached) throw { status: 502, code: "upstream_unavailable", message: `Easynews returned HTTP ${resp.status}.` };
       } else {
+        clearAuthFailed();
         const parsed = parseEasynewsJson(resp.body || "");
         writeCachedSearch(item.key, parsed);
         out.push({ query: item.query, payload: parsed });
@@ -1223,6 +1269,7 @@ function fetchEasynewsQueries(
       }
       if (resp.status === 401 || resp.status === 403) {
         authErr = true;
+        markAuthFailed();
         continue;
       }
       if (resp.status === 429) {
@@ -1230,6 +1277,7 @@ function fetchEasynewsQueries(
         continue;
       }
       if (resp.status >= 200 && resp.status < 300 && resp.body) {
+        clearAuthFailed();
         try {
           const parsed = parseEasynewsJson(resp.body);
           writeCachedSearch(toFetch[i].key, parsed);
@@ -1242,7 +1290,7 @@ function fetchEasynewsQueries(
       }
     }
     if (out.length === 0) {
-      if (authErr) throw { status: 502, code: "auth", message: "Easynews rejected the configured username or password." };
+      if (authErr) throw { status: 502, code: "auth", message: AUTH_FAILED_MESSAGE };
       if (rateLimited) throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
       // Match the single-request path: when every request failed, report the
       // outage instead of an empty result.
@@ -2016,6 +2064,9 @@ function handleConfigure(req: Request) {
       }
     }
   }
+  // New settings: forget an old refused-login flag (nothing in it says which
+  // login it was for). The next search or Test sets it again if still refused.
+  if (Object.keys(errors).length === 0) clearAuthFailed();
   return { status: 200, body: { errors } };
 }
 
@@ -2030,6 +2081,9 @@ function handleHealth() {
         reason: "Enter your Easynews username and password in plugin settings.",
       },
     };
+  }
+  if (authFailedFlag()) {
+    return { status: 200, body: { status: "attention", reason: AUTH_FAILED_MESSAGE } };
   }
   return { status: 200, body: { status: "ok", reason: "" } };
 }
@@ -2254,11 +2308,13 @@ function handleTest() {
   try {
     const r1 = ether.http.fetch({ method: "GET", url: `${EASYNEWS_BASE}/2.0/`, headers, timeoutMs: 8000 });
     if (r1.status === 401 || r1.status === 403) {
-      return { status: 200, body: { ok: false, message: "Easynews rejected the username or password." } };
+      markAuthFailed();
+      return { status: 200, body: { ok: false, message: AUTH_FAILED_MESSAGE } };
     }
     if (r1.status < 200 || r1.status >= 300) {
       return { status: 200, body: { ok: false, message: `Easynews answered HTTP ${r1.status}.` } };
     }
+    clearAuthFailed();
     const sampleQuery = "The Matrix 1999";
     const res = runQueryPipeline(sampleQuery, settings, auth, 25, false, true);
     const details: string[] = [
@@ -2277,8 +2333,7 @@ function handleTest() {
       },
     };
   } catch (e: unknown) {
-    const err = e as { message?: string };
-    const msg = typeof err?.message === "string" ? err.message : "Could not reach Easynews.";
+    const msg = userFacingError(e, "Could not reach Easynews.");
     return { status: 200, body: { ok: false, message: msg } };
   }
 }
@@ -2565,8 +2620,7 @@ function handleTestSearch(req: Request) {
       },
     };
   } catch (e: unknown) {
-    const err = e as { message?: string };
-    const msg = typeof err?.message === "string" ? err.message : "Easynews search failed.";
+    const msg = userFacingError(e, "Easynews search failed.");
     const saved: SavedTestSearch = {
       query: rawQuery,
       outboundQuery: rawQuery,
@@ -2589,7 +2643,9 @@ function handleTestSearch(req: Request) {
 
 function handleOverview() {
   const settings = readSettings();
-  const hasCreds = Boolean(settings.username && readPassword());
+  const overviewPassword = readPassword();
+  const hasCreds = Boolean(settings.username && overviewPassword);
+  const authFailed = hasCreds && authFailedFlag();
   const activeFilters = [
     settings.discardLowQuality ? "TRaSH filter" : "",
     settings.strictMatch ? "Strict match" : "",
@@ -2677,9 +2733,9 @@ function handleOverview() {
           {
             kind: "stat-tile",
             iconKey: "search",
-            accent: hasCreds ? "primary" : "warning",
+            accent: hasCreds && !authFailed ? "primary" : "warning",
             label: "$t:account_status",
-            value: hasCreds ? "$t:status_configured" : "$t:status_attention",
+            value: authFailed ? "$t:status_auth_failed" : hasCreds ? "$t:status_configured" : "$t:status_attention",
           },
           {
             kind: "panel",

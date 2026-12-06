@@ -8,7 +8,16 @@ Ether source plugin that searches Easynews and returns direct video streams for 
 
 ## Install
 
-Install through Ether's Plugins → Marketplace when this plugin is listed in the Ether community catalogue. Configure your Easynews username and password in Ether; credentials are stored by Ether and are not part of this repository.
+You need an Easynews account.
+
+1. Download `community.easynews-<version>.etherpkg` from this repository's GitHub Releases page.
+2. In Ether's admin UI open Plugins → Add and upload the `.etherpkg` file. Review the permissions it asks for and confirm.
+3. Open the plugin's settings and enter your Easynews username and password. Ether stores them; they are not part of this repository.
+4. Press Test. It reports whether Easynews accepted the login and shows a sample search.
+
+If Easynews rejects the login later, the plugin reports an attention status with that reason until a search or Test succeeds again.
+
+If this plugin is listed in Ether's Plugins → Marketplace, you can install it from there instead.
 
 ## Development
 
