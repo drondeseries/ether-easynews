@@ -1564,18 +1564,7 @@ function episodeMarkerIndex(text: string): number {
   return best;
 }
 
-function filterAndMapPayloads(
-  payloads: SearchPayload[],
-  settings: EasynewsSettings,
-  queryMeta: ReleaseMarkers,
-  queryTokens: Set<string>,
-  strictPhrase: string,
-  yearCtx?: YearContext,
-): MappedCandidate[] {
-  const ctx = yearCtx || yearContextFromPhrase(strictPhrase, queryMeta.year);
-  const minBytes = settings.minSizeMb * 1024 * 1024;
-  const found = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
-
+function queryTokenSets(queryMeta: ReleaseMarkers, queryTokens: Set<string>, strictPhrase: string) {
   const subsetTokens = new Set(queryTokens);
   let episodeTokensRemoved = false;
   if (queryMeta.season !== undefined && queryMeta.episode !== undefined) {
@@ -1589,6 +1578,76 @@ function filterAndMapPayloads(
   // With an apostrophe in the request, the split spelling ("don t") also counts.
   const altTokens = queryTokens.size > 0 && /['\u2019`]/.test(strictPhrase) ? new Set(tokenize(strictPhrase.replace(/['\u2019`]/g, " "))) : null;
   if (altTokens && episodeTokensRemoved) for (const t of altTokens) if (/^s\d{1,2}e\d{1,4}$/.test(t)) altTokens.delete(t);
+  return { subsetTokens, episodeTokensRemoved, altTokens };
+}
+
+function hasJunkTag(title: string, ctx: YearContext, queryTokens: Set<string>): boolean {
+  // Every junk match counts: a searched word ("Cam") must not hide a real tag after it ("TS").
+  // A match after the release year is a tag when the same word already sits in the title part before it.
+  const yearAt = releaseYear(title, ctx)?.index ?? -1;
+  const titleToks = new Set(yearAt > 0 ? tokenize(title.slice(0, yearAt)) : []);
+  let junk = false;
+  for (const tm of title.matchAll(TRASH_REJECTION_GLOBAL_RE)) {
+    const afterYear = yearAt >= 0 && (tm.index ?? 0) > yearAt && tokenize(tm[0]).every((p) => titleToks.has(p));
+    if (afterYear || !junkWordSearched(tm[0].toLowerCase(), queryTokens)) {
+      junk = true;
+      break;
+    }
+  }
+  return junk;
+}
+
+function markersMismatch(title: string, titleMeta: ReleaseMarkers, queryMeta: ReleaseMarkers, ctx: YearContext): boolean {
+  // An air year after the episode marker is not the show's year.
+  let relYear = titleMeta.year;
+  if (relYear !== undefined && queryMeta.season !== undefined) {
+    const mi = episodeMarkerIndex(title);
+    if (mi >= 0) relYear = releaseYear(title.slice(0, mi), ctx)?.year;
+  }
+  if (queryMeta.year && relYear && queryMeta.year !== relYear) return true;
+  if (queryMeta.season !== undefined && titleMeta.season !== undefined && queryMeta.season !== titleMeta.season) return true;
+  if (queryMeta.episode !== undefined && titleMeta.episode !== undefined && queryMeta.episode !== titleMeta.episode) {
+    if (!titleMeta.episodes || !titleMeta.episodes.includes(queryMeta.episode)) return true;
+  }
+  return false;
+}
+
+function tokensMismatch(
+  title: string,
+  titleMeta: ReleaseMarkers,
+  queryMeta: ReleaseMarkers,
+  queryTokens: Set<string>,
+  subsetTokens: Set<string>,
+  episodeTokensRemoved: boolean,
+  altTokens: Set<string> | null,
+): boolean {
+  const titleToks = new Set(tokenize(title));
+  const baseTokens = episodeTokensRemoved ? subsetTokens : queryTokens;
+  const tokenSets = altTokens ? [baseTokens, altTokens] : [baseTokens];
+  if (!tokenSets.some((ts) => isTokenSubset(ts, titleToks))) return true;
+  if (episodeTokensRemoved) {
+    // The literal sNNeNN token is replaced by parsed markers, so other
+    // spellings (S01E01E02, 1x03, S01.E03) match, but only the same season
+    // and an episode the title really lists.
+    if (titleMeta.season !== queryMeta.season || titleMeta.episode === undefined) return true;
+    if (titleMeta.episode !== queryMeta.episode && !(titleMeta.episodes && titleMeta.episodes.includes(queryMeta.episode!))) return true;
+  }
+  return false;
+}
+
+function filterAndMapPayloads(
+  payloads: SearchPayload[],
+  settings: EasynewsSettings,
+  queryMeta: ReleaseMarkers,
+  queryTokens: Set<string>,
+  strictPhrase: string,
+  yearCtx?: YearContext,
+): MappedCandidate[] {
+  const ctx = yearCtx || yearContextFromPhrase(strictPhrase, queryMeta.year);
+  const minBytes = settings.minSizeMb * 1024 * 1024;
+  const found = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
+
+  const { subsetTokens, episodeTokensRemoved, altTokens } = queryTokenSets(queryMeta, queryTokens, strictPhrase);
 
   for (const payload of payloads) {
     for (const row of payload.rows) {
@@ -1610,49 +1669,13 @@ function filterAndMapPayloads(
       const quality = extractQuality(title, row.fullres);
       const titleMeta = extractReleaseMarkers(title, quality, ctx);
 
-      if (settings.discardLowQuality) {
-        // Every junk match counts: a searched word ("Cam") must not hide a real tag after it ("TS").
-        // A match after the release year is a tag when the same word already sits in the title part before it.
-        const yearAt = releaseYear(title, ctx)?.index ?? -1;
-        const titleToks = new Set(yearAt > 0 ? tokenize(title.slice(0, yearAt)) : []);
-        let junk = false;
-        for (const tm of title.matchAll(TRASH_REJECTION_GLOBAL_RE)) {
-          const afterYear = yearAt >= 0 && (tm.index ?? 0) > yearAt && tokenize(tm[0]).every((p) => titleToks.has(p));
-          if (afterYear || !junkWordSearched(tm[0].toLowerCase(), queryTokens)) {
-            junk = true;
-            break;
-          }
-        }
-        if (junk) continue;
-      }
+      if (settings.discardLowQuality && hasJunkTag(title, ctx, queryTokens)) continue;
 
       if (!matchesTitle(title, strictPhrase, ctx)) continue;
 
-      // An air year after the episode marker is not the show's year.
-      let relYear = titleMeta.year;
-      if (relYear !== undefined && queryMeta.season !== undefined) {
-        const mi = episodeMarkerIndex(title);
-        if (mi >= 0) relYear = releaseYear(title.slice(0, mi), ctx)?.year;
-      }
-      if (queryMeta.year && relYear && queryMeta.year !== relYear) continue;
-      if (queryMeta.season !== undefined && titleMeta.season !== undefined && queryMeta.season !== titleMeta.season) continue;
-      if (queryMeta.episode !== undefined && titleMeta.episode !== undefined && queryMeta.episode !== titleMeta.episode) {
-        if (!titleMeta.episodes || !titleMeta.episodes.includes(queryMeta.episode)) continue;
-      }
+      if (markersMismatch(title, titleMeta, queryMeta, ctx)) continue;
 
-      if (queryTokens.size > 0) {
-        const titleToks = new Set(tokenize(title));
-        const baseTokens = episodeTokensRemoved ? subsetTokens : queryTokens;
-        const tokenSets = altTokens ? [baseTokens, altTokens] : [baseTokens];
-        if (!tokenSets.some((ts) => isTokenSubset(ts, titleToks))) continue;
-        if (episodeTokensRemoved) {
-          // The literal sNNeNN token is replaced by parsed markers, so other
-          // spellings (S01E01E02, 1x03, S01.E03) match, but only the same season
-          // and an episode the title really lists.
-          if (titleMeta.season !== queryMeta.season || titleMeta.episode === undefined) continue;
-          if (titleMeta.episode !== queryMeta.episode && !(titleMeta.episodes && titleMeta.episodes.includes(queryMeta.episode!))) continue;
-        }
-      }
+      if (queryTokens.size > 0 && tokensMismatch(title, titleMeta, queryMeta, queryTokens, subsetTokens, episodeTokensRemoved, altTokens)) continue;
 
       const postedEpoch = coerceEpoch(row.posted);
       const candidate: MappedCandidate = {
