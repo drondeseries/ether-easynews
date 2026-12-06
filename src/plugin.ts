@@ -1336,6 +1336,12 @@ function withoutCountryTag(titleWords: string[], queryWords: string[], countries
   return titleWords.slice(0, at).concat(titleWords.slice(at + 1));
 }
 
+// dropLeadingArticle removes one leading article, so "walking dead" and
+// "the walking dead" compare equal. A lone article is kept as it is.
+function dropLeadingArticle(text: string): string {
+  return text.replace(/^(?:the|an|a)\s+(?=\S)/, "");
+}
+
 function matchesTitle(title: string, query: string, yearCtx?: YearContext): boolean {
   if (!query) return true;
   // A release may spell the apostrophe as a separator ("Don.t.Look.Up"): also
@@ -1347,13 +1353,14 @@ function matchesTitle(title: string, query: string, yearCtx?: YearContext): bool
   // Match complete episode markers before the season-only fallback, so S01E01
   // is never treated as a bare S01 marker when extracting the series title.
   const sePat = /\bs\d+\s*e\s*\d+(?:\s*e\s*\d+)*\b|(?<!\d\.)\b\d{1,2}\s*x\s*\d{1,4}\b|\bseason\s*\d+|\bep(?:isode)?\s*\d+|\bs\d+\b/i;
-  const mainQuery = sQuery.split(sePat)[0].trim();
+  const mainQuery = dropLeadingArticle(sQuery.split(sePat)[0].trim());
 
   if (sePat.test(sQuery)) {
-    if (sTitle === mainQuery) return true;
+    if (dropLeadingArticle(sTitle) === mainQuery) return true;
     const seMatch = sePat.exec(sTitle);
     if (!seMatch) return false;
-    const titleBeforeSe = sTitle.slice(0, seMatch.index).trim();
+    // A leading article may be missing on either side ("Walking Dead S01E01").
+    const titleBeforeSe = dropLeadingArticle(sTitle.slice(0, seMatch.index).trim());
     if (titleBeforeSe === mainQuery) return true;
     const titleNoYear = withoutReleaseYears(titleBeforeSe, ctx);
     if (titleNoYear === mainQuery) return true;

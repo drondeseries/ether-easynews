@@ -179,3 +179,11 @@ test("country tag + episode marker boundary: S05E10 matches, S05E1080p (4-digit 
   assert.equal(I.matchesTitle("The.Office.US.S05E10.1080p.mkv", "The Office S05E10", ctx), true);
   assert.equal(I.matchesTitle("The.Office.US.S05E1080p.mkv", "The Office S05E10", ctx), false);
 });
+
+test("matchesTitle: a leading article may be missing on either side of an episode request", () => {
+  assert.equal(I.matchesTitle("The.Walking.Dead.S01E01.1080p.mkv", "Walking Dead S01E01"), true);
+  assert.equal(I.matchesTitle("Walking.Dead.S01E01.1080p.mkv", "The Walking Dead S01E01"), true);
+  assert.equal(I.matchesTitle("The.Office.S02E03.mkv", "Office S02E03"), true);
+  assert.equal(I.matchesTitle("Fear.the.Walking.Dead.S01E01.mkv", "Walking Dead S01E01"), false);
+  assert.equal(I.matchesTitle("The.Walking.Dead.World.Beyond.S01E01.mkv", "Walking Dead S01E01"), false);
+});
