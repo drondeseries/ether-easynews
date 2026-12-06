@@ -1343,11 +1343,12 @@ function dropLeadingArticle(text: string): string {
 }
 
 // A typed query may end in a resolution tag ("Blade Runner 2049 2017 1080p");
-// that is a quality, not part of the title. Never leaves the text empty.
-const QUERY_QUALITY_WORD_RE = /^(?:(?:2160|1440|1080|720|480|360)[pi]|4k|uhd|fhd)$/;
-function withoutQualityWords(text: string): string {
-  const kept = text.split(/\s+/).filter((w) => !QUERY_QUALITY_WORD_RE.test(w));
-  return kept.length > 0 ? kept.join(" ") : text;
+// that trailing tag is a quality, not part of the title. Only a tail is cut, so
+// a title that contains one ("4K Demo 2019") still compares whole.
+const QUERY_QUALITY_TAIL_RE = /(?:\s+(?:(?:2160|1440|1080|720|480|360)[pi]|4k|uhd|fhd))+\s*$/i;
+function withoutQualityTail(query: string): string {
+  const cut = query.replace(QUERY_QUALITY_TAIL_RE, "");
+  return cut.trim() ? cut : query;
 }
 
 function matchesTitle(title: string, query: string, yearCtx?: YearContext): boolean {
@@ -1356,7 +1357,9 @@ function matchesTitle(title: string, query: string, yearCtx?: YearContext): bool
   // try the request with each apostrophe replaced by a space.
   if (/['\u2019`]/.test(query) && matchesTitle(title, query.replace(/['\u2019`]/g, " "), yearCtx)) return true;
   const ctx = yearCtx || yearContextFromPhrase(query);
-  const sQuery = withoutQualityWords(sanitizeTitle(query));
+  const noTail = withoutQualityTail(query);
+  if (noTail !== query && matchesTitle(title, noTail, ctx)) return true;
+  const sQuery = sanitizeTitle(query);
   const sTitle = sanitizeTitle(title);
   // Match complete episode markers before the season-only fallback, so S01E01
   // is never treated as a bare S01 marker when extracting the series title.

@@ -194,3 +194,9 @@ test("matchesTitle: a resolution tag in a typed query is not part of the title",
   assert.equal(I.matchesTitle("Blade.Runner.1982.Final.Cut.1080p.mkv", "Blade Runner 2049 2017 1080p"), false);
   assert.equal(I.matchesTitle("Blade.Runner.2049.2017.1080p.mkv", "Blade Runner 2049"), true);
 });
+
+test("matchesTitle: a title that contains a quality word still matches whole", () => {
+  assert.equal(I.matchesTitle("4K.Demo.2019.mkv", "4K Demo 2019"), true);
+  assert.equal(I.matchesTitle("Planet.Earth.II.4K.S01E01.mkv", "Planet Earth II 4K S01E01"), true);
+  assert.equal(I.matchesTitle("Planet.Earth.II.4K.2016.mkv", "Planet Earth II 4K"), true);
+});
