@@ -56,3 +56,27 @@ test("excludeRegex keeps the 1.0.10 substring exemption: loose 'ts' does not dro
   assert.equal(run(["Dogs.xvid.2019"], mv("Dogs xvid", "2019"), s).length, 1);
   assert.equal(run(["Cats.2019.1080p.BluRay"], mv("Cats", "2019"), { excludeRegex: "\\bts\\b|xvid" }).length, 1);
 });
+
+test("every junk match is examined: a searched title word does not hide a real junk tag", () => {
+  assert.deepEqual(run(["Cam.2020.TS.x264"], mv("Cam", "2020")), []);
+  assert.deepEqual(run(["Cam.2020.CAM"], mv("Cam", "2020")), []); // junk word after the release year is a tag, even if it equals the title
+  assert.equal(run(["Cam.2020.1080p.BluRay"], mv("Cam", "2020")).length, 1);
+  assert.equal(run(["Dogs.2019.CAM"], mv("Dogs cam", "2019"), { strictMatch: false }).length, 1); // junk word searched on its own, not in the title part
+});
+
+// Known limits of the junk list (not regressions: 1.0.10 served these too). Each is a todo test that states
+// the wanted behaviour; it fails today and is reported as todo, not as a failure.
+test("limit: a junk word before the year cannot be told from a title of that word (Cam.CAM.2020)", { todo: "same word in the title and as a tag before the year" }, () => {
+  assert.deepEqual(run(["Cam.CAM.2020.x264"], mv("Cam", "2020")), []);
+});
+test("limit: a junk tag after an episode marker is not seen when the title is that word (Cam.S01E01.CAM)", { todo: "episode name or tag equal to a title word" }, () => {
+  const ep = { method: "GET", path: "/stream/series/tt1:1:1.json", query: { title: "Cam" } };
+  assert.deepEqual(run(["Cam.S01E01.CAM.x264"], ep), []);
+});
+test("limit: a title word equal to a junk word with a junk tag inside the title part (The.Cam.Girl.CAM.2014)", { todo: "junk word inside the title part" }, () => {
+  assert.deepEqual(run(["The.Cam.Girl.CAM.2014.x264"], mv("The Cam Girl", "2014")), []);
+});
+test("limit: R5 and WORKPRINT are not in the junk list", { todo: "R5 and WORKPRINT releases are served" }, () => {
+  assert.deepEqual(run(["Dogs.2019.R5.x264"], mv("Dogs", "2019")), []);
+  assert.deepEqual(run(["Dogs.2019.WORKPRINT.x264"], mv("Dogs", "2019")), []);
+});
