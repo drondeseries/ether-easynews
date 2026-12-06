@@ -173,6 +173,8 @@ const QUALITY_RE = /(2160|1440|1080|720|480|360)\s*(p|i)?/i;
 const SEASON_EP_RE = /(?:s(\d{1,2})[\s._-]*e(\d{1,3})|(?<!\d)(\d{1,2})x(\d{1,3})(?!\d)|\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})\b|\bep(?:isode)?[\s._-]*(\d{1,3})\b)/i;
 const RANGE_EP_RE = /\bs(\d{1,2})[\s._-]*e(\d{1,3})[\s._-]*(?:-|to|e)[\s._-]*e?(\d{1,3})\b/i;
 const RANGE_X_RE = /\b(\d{1,2})x(\d{1,3})[\s._-]*(?:-|to)[\s._-]*(\d{1,3})\b/i;
+const MULTI_EP_RE = /\bs(\d{1,2})[\s._-]*(e\d{1,3}(?:[\s._-]*-?[\s._-]*e\d{1,3})+)(?!\d)/i;
+const SEASON_WORD_EP_RE = /\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})[\s._-]*(?:episode|ep)[\s._-]*(\d{1,3})(?!\d)/i;
 const TAIL_RE = /\s+(?=(?:s\d{1,2}(?:e\d{1,3})?|e\d{1,3}|\d{3,4}p)(?:\b|$))/i;
 
 const LANG_GROUPS: Array<[string, string, string[]]> = [
@@ -1262,7 +1264,22 @@ function extractReleaseMarkers(text: string, qualityHint = "", ctx?: YearContext
   const info: ReleaseMarkers = {};
   if (!text) return info;
 
-  const rm = RANGE_EP_RE.exec(text) || RANGE_X_RE.exec(text);
+  // S01E01E02E03, S01E01-E02: a dash fills the span, otherwise the listed
+  // episodes are taken as they stand. They must increase and span at most 24.
+  const mm = MULTI_EP_RE.exec(text);
+  if (mm) {
+    const eps = mm[2].split(/e/i).filter(Boolean).map((v) => Number(v.replace(/\D/g, "")));
+    const first = eps[0];
+    const last = eps[eps.length - 1];
+    const increasing = eps.every((v, i) => i === 0 || v > eps[i - 1]);
+    if (increasing && last - first <= 24) {
+      info.season = Number(mm[1]);
+      info.episode = first;
+      info.episodes = /-/.test(mm[2]) ? Array.from({ length: last - first + 1 }, (_, i) => first + i) : eps;
+    }
+  }
+
+  const rm = info.season === undefined ? RANGE_EP_RE.exec(text) || RANGE_X_RE.exec(text) : null;
   if (rm) {
     const season = Number(rm[1]);
     const start = Number(rm[2]);
@@ -1276,8 +1293,12 @@ function extractReleaseMarkers(text: string, qualityHint = "", ctx?: YearContext
   }
 
   if (info.season === undefined) {
-    const sm = SEASON_EP_RE.exec(text);
-    if (sm) {
+    const sw = SEASON_WORD_EP_RE.exec(text);
+    const sm = sw ? null : SEASON_EP_RE.exec(text);
+    if (sw) {
+      info.season = Number(sw[1]);
+      info.episode = Number(sw[2]);
+    } else if (sm) {
       const sStr = sm[1] || sm[3] || sm[5];
       const eStr = sm[2] || sm[4] || sm[6];
       if (sStr) info.season = Number(sStr);
@@ -1342,7 +1363,7 @@ function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: Y
   const sTitle = sanitizeTitle(title);
   // Match complete episode markers before the season-only fallback, so S01E01
   // is never treated as a bare S01 marker when extracting the series title.
-  const sePat = /\bs\d+\s*e\s*\d+\b|\b\d{1,2}\s*x\s*\d{1,3}\b|\bseason\s*\d+|\bep(?:isode)?\s*\d+|\bs\d+\b/i;
+  const sePat = /\bs\d+\s*e\s*\d+(?:\s*e\s*\d+)*\b|\b\d{1,2}\s*x\s*\d{1,3}\b|\bseason\s*\d+|\bep(?:isode)?\s*\d+|\bs\d+\b/i;
   const mainQuery = sQuery.split(sePat)[0].trim();
 
   if (strict) {
@@ -1393,7 +1414,12 @@ function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: Y
 
   const seLoose = sePat.exec(sQuery);
   if (seLoose) {
-    if (!sTitle.includes(seLoose[0].toLowerCase())) return false;
+    const qm = extractReleaseMarkers(seLoose[0]);
+    if (qm.season !== undefined && qm.episode !== undefined) {
+      const tm = extractReleaseMarkers(title);
+      if (tm.season !== qm.season) return false;
+      if (tm.episode !== qm.episode && !(tm.episodes && tm.episodes.includes(qm.episode))) return false;
+    } else if (!sTitle.includes(seLoose[0].toLowerCase())) return false;
     const nameWords = sQuery.replace(sePat, " ").split(/\s+/).filter((w) => w.length > 2);
     if (nameWords.length === 0) return true;
     const matched = nameWords.filter((w) => sTitle.includes(w)).length;
@@ -1578,6 +1604,17 @@ function filterAndMapPayloads(
 
   const found = new CandidateSet(settings.dedupKeepNewest || settings.sortOrder === "newest");
 
+  const subsetTokens = new Set(queryTokens);
+  let episodeTokensRemoved = false;
+  if (queryMeta.season !== undefined && queryMeta.episode !== undefined) {
+    for (const t of queryTokens) {
+      if (/^s\d{1,2}e\d{1,4}$/.test(t)) {
+        subsetTokens.delete(t);
+        episodeTokensRemoved = true;
+      }
+    }
+  }
+
   for (const payload of payloads) {
     for (const row of payload.rows) {
       const extLower = row.ext.startsWith(".") ? row.ext.toLowerCase() : "." + row.ext.toLowerCase();
@@ -1638,7 +1675,14 @@ function filterAndMapPayloads(
 
       if (queryTokens.size > 0) {
         const titleToks = new Set(tokenize(title));
-        if (!isTokenSubset(queryTokens, titleToks)) continue;
+        if (!isTokenSubset(episodeTokensRemoved ? subsetTokens : queryTokens, titleToks)) continue;
+        if (episodeTokensRemoved) {
+          // The literal sNNeNN token is replaced by parsed markers, so other
+          // spellings (S01E01E02, 1x03, S01.E03) match, but only the same season
+          // and an episode the title really lists.
+          if (titleMeta.season !== queryMeta.season || titleMeta.episode === undefined) continue;
+          if (titleMeta.episode !== queryMeta.episode && !(titleMeta.episodes && titleMeta.episodes.includes(queryMeta.episode!))) continue;
+        }
       }
 
       if (wantSubs && wantSubs.size > 0) {

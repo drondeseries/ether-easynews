@@ -149,3 +149,25 @@ test("normalizeSettings: bad values fall back to defaults", () => {
   assert.equal(s.maxResults, 12);
   assert.equal(s.username, "");
 });
+
+test("extractReleaseMarkers reads multi-episode and alternate episode forms", () => {
+  const m = (t: string) => I.extractReleaseMarkers(t);
+  assert.deepEqual(m("Show.S01E01E02"), { season: 1, episode: 1, episodes: [1, 2] });
+  assert.deepEqual(m("Show S01E01-E02 1080p").episodes, [1, 2]);
+  assert.deepEqual(m("Show.S01E01E02E03.1080p").episodes, [1, 2, 3]);
+  assert.deepEqual(m("Show.S01E100E101").episodes, [100, 101]);
+  assert.equal(m("Show.S01.E03").episode, 3);
+  const s = m("Show.Season.1.Episode.3.1080p");
+  assert.equal(s.season, 1);
+  assert.equal(s.episode, 3);
+  const x = m("Show.1x03.720p");
+  assert.equal(x.season, 1);
+  assert.equal(x.episode, 3);
+  assert.equal(m("Show.S01E03").episodes, undefined);
+});
+
+test("extractReleaseMarkers does not read resolutions or backwards ranges as episodes", () => {
+  assert.equal(I.extractReleaseMarkers("Show.1920x1080.x264").episode, undefined);
+  assert.equal(I.extractReleaseMarkers("Show.720x480.DVDRip").episode, undefined);
+  assert.equal(I.extractReleaseMarkers("Show.S01E02E01").episodes, undefined);
+});
