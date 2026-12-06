@@ -165,3 +165,7 @@ test("request title with its own country tag rejects a different tag", () => {
     assert.equal(I.matchesTitle("The.Office.S05E10.mkv", q, true), false, q + " untagged: strict as before");
   }
 });
+test("country tag + episode marker boundary: S05E10 matches, S05E1080p (4-digit run) does not", () => {
+  assert.equal(I.matchesTitle("The.Office.US.S05E10.1080p.mkv", "The Office S05E10", true), true);
+  assert.equal(I.matchesTitle("The.Office.US.S05E1080p.mkv", "The Office S05E10", true), false);
+});
