@@ -45,3 +45,17 @@ test("search cache: a store that is already over the cap is cut back by one sear
   assert.equal(added.length, 1);
   assert.ok(fake.kv.has(added[0]), "the entry just written is still stored");
 });
+
+// Entries of the previous cache generation (written by 1.0.10) were never
+// pruned and filled the store.
+test("search cache: orphaned entries of the old prefix are removed, a bounded number per search", () => {
+  const OLD = "sc" + "5:";
+  for (let i = 0; i < 120; i++) fake.kv.set(OLD + i.toString(16).padStart(8, "0"), "{}");
+  const left = () => Array.from(fake.kv.keys()).filter((k) => k.startsWith(OLD)).length;
+  const added = search(0);
+  assert.equal(added.length, 1, "new entry written");
+  assert.ok(left() > 0 && left() < 120, `one search removes some but not all (${left()} left)`);
+  for (let i = 1; i < 5; i++) search(i);
+  assert.equal(left(), 0);
+  assert.equal(cacheKeys().length, 5);
+});

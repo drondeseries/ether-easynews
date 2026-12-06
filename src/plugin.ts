@@ -1035,7 +1035,29 @@ function readCachedSearch(key: string): SearchPayload | null {
 // play answered "Stream link expired". Keep at most this many cached searches.
 const MAX_SEARCH_CACHE_ENTRIES = 300;
 
+// Entries of the previous cache generation. Nothing reads them any more; they
+// are removed a few at a time so a press never stalls on a big cleanup.
+const OLD_SEARCH_CACHE_PREFIX = "sc" + "5:";
+const OLD_CACHE_DELETES_PER_CALL = 50;
+
+function dropOldSearchCache(): void {
+  try {
+    const old = ether.kv.list(OLD_SEARCH_CACHE_PREFIX);
+    if (!Array.isArray(old)) return;
+    for (const k of old.slice(0, OLD_CACHE_DELETES_PER_CALL)) {
+      try {
+        ether.kv.delete(k);
+      } catch {
+        // Ignore.
+      }
+    }
+  } catch {
+    // Non-fatal.
+  }
+}
+
 function pruneSearchCache(keep: string): void {
+  dropOldSearchCache();
   try {
     const keys = ether.kv.list("sc6:");
     if (!Array.isArray(keys) || keys.length < MAX_SEARCH_CACHE_ENTRIES) return;
