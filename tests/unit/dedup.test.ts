@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { _internals as I } from "../../src/plugin.ts";
 
 function cand(over: Record<string, unknown> = {}): any {
-  return { hash: "h1", itemId: "", title: "Some.Movie.2020.1080p.mkv", size: 2_000_000_000, postedEpoch: 100, quality: "1080p", languages: [], subtitles: [], vcodec: "", acodec: "", bitrate: "", downURL: "", dlFarm: "", dlPort: "", sid: "", fn: "", ext: ".mkv", sig: "", ...over };
+  return { hash: "h1", itemId: "", title: "Some.Movie.2020.1080p.mkv", size: 2_000_000_000, postedEpoch: 100, quality: "1080p", languages: [], subtitles: [], vcodec: "", bitrate: "", downURL: "", dlFarm: "", dlPort: "", sid: "", fn: "", ext: ".mkv", sig: "", ...over };
 }
 
 test("releaseKey: same name and megabyte-rounded size are the same release", () => {

@@ -532,7 +532,6 @@ function buildOutboundQuery(rawTitle: string, suffix: string, settings: Easynews
 type ParsedRequest = {
   mediaType: "movie" | "series";
   imdbId: string;
-  tmdbId: string;
   season?: number;
   episode?: number;
   isPack: boolean;
@@ -655,7 +654,6 @@ function parseStreamRequest(req: Request): ParsedRequest | null {
 
   const parts = rawId.split(":");
   let imdbId = "";
-  let tmdbId = "";
   let idSeason: number | undefined;
   let idEpisode: number | undefined;
 
@@ -666,7 +664,6 @@ function parseStreamRequest(req: Request): ParsedRequest | null {
       if (parts.length >= 3) idEpisode = parseIntStrict(parts[2]);
     }
   } else if (parts[0].toLowerCase() === "tmdb" && /^\d+$/.test(parts[1] || "")) {
-    tmdbId = parts[1];
     if (mediaType === "series") {
       if (parts.length >= 3) idSeason = parseIntStrict(parts[2]);
       if (parts.length >= 4) idEpisode = parseIntStrict(parts[3]);
@@ -679,17 +676,12 @@ function parseStreamRequest(req: Request): ParsedRequest | null {
     const hintImdb = q(req, "imdbId").toLowerCase();
     if (/^tt\d+$/.test(hintImdb)) imdbId = hintImdb;
   }
-  if (!tmdbId) {
-    const hintTmdb = q(req, "tmdbId");
-    if (/^\d+$/.test(hintTmdb)) tmdbId = hintTmdb;
-  }
 
   const qSeason = parseIntStrict(q(req, "season"));
   const qEpisode = parseIntStrict(q(req, "episode"));
   const season = idSeason !== undefined ? idSeason : qSeason;
   const episode = idEpisode !== undefined ? idEpisode : qEpisode;
-  const packFlag = q(req, "pack") === "1" || q(req, "pack").toLowerCase() === "true";
-  const isPack = mediaType === "series" && (packFlag || (season !== undefined && episode === undefined));
+  const isPack = mediaType === "series" && season !== undefined && episode === undefined;
 
   let title = q(req, "title");
   let year = parseIntStrict(q(req, "year"));
@@ -705,7 +697,7 @@ function parseStreamRequest(req: Request): ParsedRequest | null {
     }
   }
 
-  return { mediaType, imdbId, tmdbId, season, episode, isPack, title, year, countries };
+  return { mediaType, imdbId, season, episode, isPack, title, year, countries };
 }
 
 // ── Easynews HTTP Search & Cache ──────────────────────────────────────────────
@@ -729,7 +721,6 @@ type SlimRow = {
   alangs: string[];
   slangs: string[];
   vcodec: string;
-  acodec: string;
   bps: number;
 };
 
@@ -843,7 +834,6 @@ function parseEasynewsJson(rawBody: string): SearchPayload {
         alangs: [],
         slangs: [],
         vcodec: "",
-        acodec: "",
         bps: 0,
       });
     } else if (it && typeof it === "object") {
@@ -885,7 +875,6 @@ function parseEasynewsJson(rawBody: string): SearchPayload {
         alangs: toStringArray(obj.audio_tracks ?? obj.alangs ?? obj.alang ?? obj.language),
         slangs: toStringArray(obj.subtitle_tracks ?? obj.slangs ?? obj.slang ?? obj.subs),
         vcodec: String(obj.vcodec ?? obj.video_codec ?? "").trim(),
-        acodec: String(obj.acodec ?? obj.audio_codec ?? "").trim(),
         bps: Number.isFinite(bpsNum) && bpsNum > 0 ? Math.floor(bpsNum) : 0,
       });
     }
@@ -1483,7 +1472,6 @@ type MappedCandidate = {
   languages: string[];
   subtitles: string[];
   vcodec: string;
-  acodec: string;
   bitrate: string;
   downURL: string;
   dlFarm: string;
@@ -1659,7 +1647,6 @@ function filterAndMapPayloads(
         languages: mapLanguagesIso1(row.alangs),
         subtitles: mapLanguagesIso1(row.slangs),
         vcodec: row.vcodec,
-        acodec: row.acodec,
         bitrate: formatBitrateMbps(row.bps),
         downURL: payload.downURL,
         dlFarm: payload.dlFarm,
@@ -1797,17 +1784,20 @@ function buildDownloadUrl(t: OpenTarget): string {
 
 // ── Route Handlers ────────────────────────────────────────────────────────────
 
-function handleConfigure(req: Request) {
-  let raw: Record<string, unknown> = {};
+// A request body arrives as a JSON string or an object; anything else is empty.
+function parseBody(req: Request): Record<string, unknown> {
   if (typeof req.body === "string" && req.body.trim()) {
     try {
-      raw = JSON.parse(req.body);
+      return JSON.parse(req.body);
     } catch {
-      raw = {};
+      return {};
     }
-  } else if (req.body && typeof req.body === "object") {
-    raw = req.body as Record<string, unknown>;
   }
+  return req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
+}
+
+function handleConfigure(req: Request) {
+  const raw = parseBody(req);
   const errors: Record<string, string> = {};
   if (raw.minSizeMb !== undefined && (Number.isNaN(Number(raw.minSizeMb)) || Number(raw.minSizeMb) < 0)) {
     errors["/minSizeMb"] = "Enter a non-negative megabyte limit.";
@@ -2279,16 +2269,7 @@ type SavedTestSearch = {
 };
 
 function handleTestSearch(req: Request) {
-  let body: Record<string, unknown> = {};
-  if (typeof req.body === "string" && req.body.trim()) {
-    try {
-      body = JSON.parse(req.body);
-    } catch {
-      body = {};
-    }
-  } else if (req.body && typeof req.body === "object") {
-    body = req.body as Record<string, unknown>;
-  }
+  const body = parseBody(req);
   const paramsObj = body.params && typeof body.params === "object"
     ? (body.params as Record<string, unknown>)
     : body;
@@ -2562,7 +2543,6 @@ export const _internals = {
   base64EncodeUtf8,
   MAX_BATCH_ENTRIES,
   MAX_SEARCH_CACHE_ENTRIES,
-  MIN_FOLLOWUP_BUDGET_MS,
   callBudgetLeftMs,
   callBudgetTimeoutMs,
 };

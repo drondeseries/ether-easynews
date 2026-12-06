@@ -53,7 +53,7 @@ function row(fn: string, over: Record<string, unknown> = {}) {
   return {
     hash: "h-" + fn, itemId: "", fn, displayFn: fn, ext: ".mkv", sig: "", size: 2 * 1024 ** 3, subject: "", poster: "",
     posted: 1700000000, durRaw: 6000, fullres: "", passwd: false, virus: false, ftype: "VIDEO", alangs: [], slangs: [],
-    vcodec: "", acodec: "", bps: 0, ...over,
+    vcodec: "", bps: 0, ...over,
   };
 }
 const settings = (over: Record<string, unknown> = {}) => I.normalizeSettings({ username: "u", ...over });

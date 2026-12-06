@@ -145,7 +145,7 @@ function strictSeries(names: string[], query: string, year?: number, countries?:
   const row = (fn: string) => ({
     hash: "h-" + fn, itemId: "", fn, displayFn: fn, ext: ".mkv", sig: "", size: 2 * 1024 ** 3, subject: "", poster: "",
     posted: 1700000000, durRaw: 6000, fullres: "", passwd: false, virus: false, ftype: "VIDEO", alangs: [], slangs: [],
-    vcodec: "", acodec: "", bps: 0,
+    vcodec: "", bps: 0,
   });
   const payload = { downURL: "https://dl.example.invalid", dlFarm: "f", dlPort: "443", sid: "s", rows: names.map(row) };
   const settings = I.normalizeSettings({ username: "u" });
