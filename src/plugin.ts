@@ -1880,18 +1880,29 @@ function storeBatchTargets(batchKey: string, items: MappedCandidate[]): boolean 
     ether.kv.put("b:" + batchKey, value);
     return true;
   } catch {
-    // Free room by dropping the oldest half of the stored batches, then retry once.
+    // Free room by dropping the oldest ~10 % of the stored batches (at least
+    // one, never the one being written), then retry once.
   }
   try {
     const keys = ether.kv.list("b:");
     if (Array.isArray(keys)) {
-      for (const k of keys.slice(0, Math.ceil(keys.length / 2))) {
-        if (k !== "b:" + batchKey) {
+      const aged = keys
+        .filter((k) => k !== "b:" + batchKey)
+        .map((k) => {
+          let ts = 0;
           try {
-            ether.kv.delete(k);
+            ts = Number(JSON.parse(ether.kv.get(k) || "{}")?.ts) || 0;
           } catch {
-            // Ignore.
+            // Unreadable counts as oldest.
           }
+          return { k, ts };
+        })
+        .sort((x, y) => x.ts - y.ts || (x.k < y.k ? -1 : x.k > y.k ? 1 : 0));
+      for (const { k } of aged.slice(0, Math.max(1, Math.ceil(keys.length / 10)))) {
+        try {
+          ether.kv.delete(k);
+        } catch {
+          // Ignore.
         }
       }
     }

@@ -159,10 +159,14 @@ test("stream links: a save that keeps failing answers a temporary error, not str
   }
 });
 
-test("stream links: a save that fails once succeeds after pruning the oldest half", () => {
+test("stream links: a save that fails once succeeds after pruning only the oldest batches", () => {
   n = 0;
-  const value = JSON.stringify({ "0": { downURL: "x", dlFarm: "f", dlPort: "1", sid: "s", hash: "h", itemId: "i", fn: "f", ext: ".mkv", sig: "g" } });
-  for (let i = 0; i < 10; i++) fake.kv.set("b:a" + i, value);
+  const target = { downURL: "x", dlFarm: "f", dlPort: "1", sid: "s", hash: "h", itemId: "i", fn: "f", ext: ".mkv", sig: "g" };
+  // Five old-format batches (no timestamp) and five timestamped ones; "z" sorts
+  // last by key but is the newest by time.
+  for (let i = 0; i < 5; i++) fake.kv.set("b:a" + i, JSON.stringify({ "0": target }));
+  for (let i = 0; i < 5; i++) fake.kv.set("b:t" + i, JSON.stringify({ v: 2, ts: Date.now() - (5 - i) * 1000, items: { "0": target } }));
+  fake.kv.set("b:aaaa-recent", JSON.stringify({ v: 2, ts: Date.now() - 1, items: { "0": target } }));
   const restore = failPut(1);
   try {
     mock.timers.tick(1000);
@@ -170,9 +174,12 @@ test("stream links: a save that fails once succeeds after pruning the oldest hal
     assert.equal(res.status, 200);
     const id = res.body.streams[0].ether.id;
     assert.equal(open(id).status, 200, "the new link opens");
-    assert.equal(batchKeys().length, 6, "five oldest of ten removed, new one added");
-    assert.equal(fake.kv.has("b:a0"), false);
-    assert.equal(fake.kv.has("b:a9"), true);
+    // 11 stored, 10 % rounds up to 2, minimum 1: the two oldest go, the rest and the new one stay.
+    assert.equal(batchKeys().length, 11 - 2 + 1);
+    assert.equal(open("aaaa-recent_0").status, 200, "a recently written batch survives");
+    assert.equal(fake.kv.has("b:t4"), true);
+    const goneOld = [0, 1, 2, 3, 4].filter((i) => !fake.kv.has("b:a" + i)).length;
+    assert.equal(goneOld, 2, "old-format batches count as oldest");
   } finally {
     restore();
   }
