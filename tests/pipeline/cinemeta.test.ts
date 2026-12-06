@@ -1,5 +1,5 @@
 // Cinemeta lookups for IMDb-only requests: a failure costs one timeout, then
-// is remembered for two minutes; a stored success is never replaced.
+// is remembered (2 minutes for a definite not-found, 30 seconds after a fault); a stored success is never replaced.
 import { test, mock, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { hostFault, installFakeEther } from "../helpers/fake-ether.ts";
@@ -35,17 +35,17 @@ test("cinemeta: a timeout on the first type makes one request", () => {
   assert.equal(calls(f)[0].timeoutMs, 3000);
 });
 
-test("cinemeta: a second press within 2 minutes makes no Cinemeta request", () => {
+test("cinemeta: a second press within 20 seconds of a fault makes no Cinemeta request", () => {
   const f = setup(() => {
     throw hostFault("timeout", "host call timed out");
   });
   press();
-  mock.timers.setTime(T0 + 119_000);
+  mock.timers.setTime(T0 + 20_000);
   press();
   assert.equal(calls(f).length, 1);
 });
 
-test("cinemeta: after 2 minutes it asks again", () => {
+test("cinemeta: after a fault it asks again once the short miss has expired", () => {
   const f = setup(() => {
     throw hostFault("timeout", "host call timed out");
   });
@@ -114,4 +114,49 @@ test("cinemeta: the miss cache stays bounded", () => {
   mock.timers.setTime(T0 + 130_000);
   press("tt5000");
   assert.ok([...f.kv.keys()].filter((k) => k.includes("miss")).length <= 2, "expired misses are dropped first");
+});
+
+test("cinemeta: a garbage 200 for one type still tries the other type", () => {
+  const f = setup((r) => (r.url.includes("/meta/movie/") ? { status: 200, body: "<html>oops" } : meta("Blue Harbor")));
+  assert.ok(press().body.streams.length > 0);
+  assert.equal(calls(f).length, 2);
+});
+
+test("cinemeta: an empty 200 for one type still tries the other type", () => {
+  const f = setup((r) => (r.url.includes("/meta/movie/") ? { status: 200, body: "" } : meta("Blue Harbor")));
+  assert.ok(press().body.streams.length > 0);
+  assert.equal(calls(f).length, 2);
+});
+
+test("cinemeta: a fault on the first type still stops after one request", () => {
+  const f = setup(() => {
+    throw hostFault("network", "connection refused");
+  });
+  press();
+  assert.equal(calls(f).length, 1);
+});
+
+test("cinemeta: a miss after a fault is remembered for 30 seconds only", () => {
+  const f = setup(() => {
+    throw hostFault("timeout", "host call timed out");
+  });
+  press();
+  mock.timers.setTime(T0 + 20_000);
+  press();
+  assert.equal(calls(f).length, 1, "a burst of presses pays one timeout");
+  mock.timers.setTime(T0 + 31_000);
+  press();
+  assert.equal(calls(f).length, 2, "asks again after the short lifetime");
+});
+
+test("cinemeta: a definitive not-found for both types is remembered for 2 minutes", () => {
+  const f = setup(() => ({ status: 404, body: "{}" }));
+  press();
+  assert.equal(calls(f).length, 2);
+  mock.timers.setTime(T0 + 100_000);
+  press();
+  assert.equal(calls(f).length, 2, "still remembered");
+  mock.timers.setTime(T0 + 121_000);
+  press();
+  assert.equal(calls(f).length, 4, "asked again after 2 minutes");
 });

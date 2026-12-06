@@ -80,6 +80,7 @@ const IMDB_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // A failed Cinemeta lookup is remembered briefly (separate keys, so a stored
 // success is never replaced) and at most this many are kept.
 const IMDB_MISS_TTL_MS = 2 * 60 * 1000;
+const IMDB_FAULT_MISS_TTL_MS = 30 * 1000;
 const MAX_IMDB_MISS_ENTRIES = 300;
 // Stream links stay openable for the newest MAX_BATCH_ENTRIES searches. Ether
 // searches ahead (next episodes, other titles, other users), so keep plenty.
@@ -689,20 +690,34 @@ function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): 
 
   try {
     const missRaw = ether.kv.get("imdbmiss:" + imdbId);
-    if (missRaw && Date.now() - Number(JSON.parse(missRaw)?.ts || 0) < IMDB_MISS_TTL_MS) return null;
+    if (missRaw) {
+      const miss = JSON.parse(missRaw);
+      if (Date.now() - Number(miss?.ts || 0) < Number(miss?.ttl || IMDB_MISS_TTL_MS)) return null;
+    }
   } catch {
     // Ignore cache errors.
   }
 
   const types = mediaType === "movie" ? ["movie", "series"] : ["series", "movie"];
+  // Only a definite "not found" for every type is remembered for the full
+  // lifetime; a fault, timeout or unreadable answer is remembered briefly.
+  let definite = true;
   for (const t of types) {
+    let resp: { status: number; body?: string };
     try {
-      const resp = ether.http.fetch({
+      resp = ether.http.fetch({
         method: "GET",
         url: `https://v3-cinemeta.strem.io/meta/${t}/${encodeURIComponent(imdbId)}.json`,
         timeoutMs: 3000,
         headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
       });
+    } catch {
+      // Cinemeta did not answer (timeout or network error): do not spend
+      // another timeout on the other type.
+      definite = false;
+      break;
+    }
+    try {
       if (resp.status === 200 && resp.body) {
         const doc = JSON.parse(resp.body);
         const meta = doc?.meta;
@@ -717,18 +732,20 @@ function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): 
           }
           return { title: name, year };
         }
+      } else if (resp.status !== 404 && !(resp.status === 200 && resp.body)) {
+        // Other statuses and an empty 200 do not say "not found".
+        definite = false;
       }
     } catch {
-      // Cinemeta did not answer (timeout or network error): do not spend
-      // another timeout on the other type.
-      break;
+      // Unreadable body: the other type may still answer.
+      definite = false;
     }
   }
-  writeImdbMiss(imdbId);
+  writeImdbMiss(imdbId, definite ? IMDB_MISS_TTL_MS : IMDB_FAULT_MISS_TTL_MS);
   return null;
 }
 
-function writeImdbMiss(imdbId: string): void {
+function writeImdbMiss(imdbId: string, ttlMs: number): void {
   try {
     const keys = ether.kv.list("imdbmiss:");
     if (Array.isArray(keys) && keys.length >= MAX_IMDB_MISS_ENTRIES) {
@@ -737,7 +754,8 @@ function writeImdbMiss(imdbId: string): void {
       for (const k of keys) {
         let expired = false;
         try {
-          expired = Date.now() - Number(JSON.parse(ether.kv.get(k) || "{}")?.ts || 0) >= IMDB_MISS_TTL_MS;
+          const e = JSON.parse(ether.kv.get(k) || "{}");
+          expired = Date.now() - Number(e?.ts || 0) >= Number(e?.ttl || IMDB_MISS_TTL_MS);
         } catch {
           expired = true;
         }
@@ -748,7 +766,7 @@ function writeImdbMiss(imdbId: string): void {
         ether.kv.delete(live.splice(Math.floor(Math.random() * live.length), 1)[0]);
       }
     }
-    ether.kv.put("imdbmiss:" + imdbId, JSON.stringify({ miss: true, ts: Date.now() }));
+    ether.kv.put("imdbmiss:" + imdbId, JSON.stringify({ miss: true, ts: Date.now(), ttl: ttlMs }));
   } catch {
     // Non-fatal.
   }
