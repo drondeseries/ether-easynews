@@ -41,3 +41,15 @@ test("without bypass the same fixture is filtered", () => {
   assert.equal(saved.rawCount, 6);
   assert.equal(saved.matchedCount, 1);
 });
+
+test("the overview does not list active filters after an unfiltered search", () => {
+  const fake = installFakeEther({ settings: {}, route: (r) => (isSearch(r) ? { status: 200, body: payload } : undefined) });
+  plugin.handle({ method: "POST", path: "/ether/action/testSearch", body: { query: "Blue Harbor 2015", bypassFilters: true } });
+  const bypassed = plugin.handle({ method: "GET", path: "/ether/view/overview" }).body.data.activeFilters;
+  assert.ok(!/TRaSH|Min /.test(bypassed), bypassed);
+  assert.match(bypassed, /bypassed/i);
+  plugin.handle({ method: "POST", path: "/ether/action/testSearch", body: { query: "Blue Harbor 2015", bypassFilters: false } });
+  const filtered = plugin.handle({ method: "GET", path: "/ether/view/overview" }).body.data.activeFilters;
+  assert.match(filtered, /^Active filters: /);
+  void fake;
+});

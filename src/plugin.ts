@@ -2488,7 +2488,8 @@ function handleOverview() {
         })),
         endpoint: "Endpoint: Easynews 3.0",
         sortOrder: `Sort order: ${settings.sortOrder}`,
-        activeFilters: `Active filters: ${activeFilters}`,
+        // The last test search ran unfiltered: the settings above did not apply to it.
+        activeFilters: last && !last.error && last.bypassFilters ? "Filters bypassed (unfiltered search)" : `Active filters: ${activeFilters}`,
       },
     },
   };
