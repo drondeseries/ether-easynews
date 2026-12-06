@@ -1848,40 +1848,26 @@ function collectFallbackEntries(
   seenOutbound: Set<string>,
 ): FallbackEntry[] {
   const entries: FallbackEntry[] = [];
-  const pushCandidate = (candTitle: string, isAlt: boolean) => {
-    if (entries.length >= MAX_FALLBACK_QUERIES) return;
-    const rawPhrase = (candTitle + suffix).trim();
-    const outbound = isAlt
-      ? buildOutboundQuery(candTitle, suffix, settings)
-      : (() => {
-          const cleaned = sanitizeOutboundQuery(rawPhrase);
-          return settings.stripStopwords ? stripStopwordsFromQuery(cleaned) : cleaned;
-        })();
-    if (!outbound || seenOutbound.has(outbound)) return;
+  const add = (rawPhrase: string, outbound: string) => {
+    if (!outbound || seenOutbound.has(outbound) || entries.length >= MAX_FALLBACK_QUERIES) return;
     seenOutbound.add(outbound);
     entries.push({ rawPhrase, outbound });
+  };
+  const pushCandidate = (candTitle: string, isAlt: boolean) => {
+    const rawPhrase = (candTitle + suffix).trim();
+    if (isAlt) return add(rawPhrase, buildOutboundQuery(candTitle, suffix, settings));
+    const cleaned = sanitizeOutboundQuery(rawPhrase);
+    add(rawPhrase, settings.stripStopwords ? stripStopwordsFromQuery(cleaned) : cleaned);
   };
 
   if (settings.stripStopwords) {
     const fullPhrase = (titlePart + suffix).trim();
-    const unstrippedFull = sanitizeOutboundQuery(fullPhrase);
-    if (unstrippedFull && !seenOutbound.has(unstrippedFull) && entries.length < MAX_FALLBACK_QUERIES) {
-      seenOutbound.add(unstrippedFull);
-      entries.push({ rawPhrase: fullPhrase, outbound: unstrippedFull });
-    }
+    add(fullPhrase, sanitizeOutboundQuery(fullPhrase));
   }
 
   if (/^(19|20)\d{2}$/.test(suffix.trim())) {
-    const noYearStripped = buildOutboundQuery(titlePart, "", settings);
-    if (noYearStripped && !seenOutbound.has(noYearStripped) && entries.length < MAX_FALLBACK_QUERIES) {
-      seenOutbound.add(noYearStripped);
-      entries.push({ rawPhrase: titlePart, outbound: noYearStripped });
-    }
-    const noYearUnstripped = sanitizeOutboundQuery(titlePart);
-    if (noYearUnstripped && !seenOutbound.has(noYearUnstripped) && entries.length < MAX_FALLBACK_QUERIES) {
-      seenOutbound.add(noYearUnstripped);
-      entries.push({ rawPhrase: titlePart, outbound: noYearUnstripped });
-    }
+    add(titlePart, buildOutboundQuery(titlePart, "", settings));
+    add(titlePart, sanitizeOutboundQuery(titlePart));
   }
 
   for (const v of spellingVariants(titlePart)) {

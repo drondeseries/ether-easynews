@@ -74,3 +74,23 @@ test("collectFallbackEntries: built-in aliases feed the fallback (pinned)", () =
   assert.deepEqual(fb("The Matrix 1999", "The Matrix", " 1999", { stripStopwords: true }), ["The Matrix 1999", "The Matrix"]);
   assert.deepEqual(fb("Bjørn 2001", "Bjørn", " 2001"), ["Bjørn", "Bjoern 2001", "Bjorn 2001"]);
 });
+
+test("collectFallbackEntries: ordered outbound queries (pinned)", () => {
+  const fb = (raw: string, title: string, suffix: string, over: any = {}) =>
+    I.collectFallbackEntries(raw, title, suffix, { ...base, ...over }, new Set<string>()).map((e: any) => e.outbound);
+  // a movie with a year
+  assert.deepEqual(fb("The Matrix 1999", "The Matrix", " 1999", { stripStopwords: true }), ["The Matrix 1999", "The Matrix"]);
+  // an episode with a built-in alias
+  assert.deepEqual(fb("Walking Dead S01E02", "Walking Dead", " S01E02"), ["The Walking Dead S01E02"]);
+  // an apostrophe
+  assert.deepEqual(fb("Don't Look Up 2021", "Don't Look Up", " 2021", { stripStopwords: true }), ["Dont Look Up 2021", "Dont Look Up"]);
+  // the cap: six entries, the later candidates are dropped
+  const capped = fb("The Walking Dead Ørn Åse 2010", "The Walking Dead Ørn Åse", " 2010", { stripStopwords: true });
+  assert.deepEqual(capped, [
+    "The Walking Dead Ørn Åse 2010", "Walking Dead Ørn Åse", "The Walking Dead Ørn Åse",
+    "Walking Dead Oern Aase 2010", "Walking Dead Orn Ase 2010", "Walking Dead 2010",
+  ]);
+  // a seen query is skipped
+  const seen = new Set(["The Matrix 1999"]);
+  assert.deepEqual(I.collectFallbackEntries("The Matrix 1999", "The Matrix", " 1999", { ...base, stripStopwords: true }, seen).map((e: any) => e.outbound), ["The Matrix"]);
+});
