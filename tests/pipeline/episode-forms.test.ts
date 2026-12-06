@@ -98,3 +98,8 @@ test("a dash range with mismatched zero padding is not expanded", () => {
   assert.ok(!found("Pine.Valley.S01E01-E020.1080p.WEB.x264", 1, 2));
   assert.ok(found("Pine.Valley.S01E01-E02.1080p.WEB.x264", 1, 2));
 });
+test("the standard SxxEyy form wins over a Season.N.Episode.M form in the same name", () => {
+  assert.ok(found("Pine.Valley.S01E03.Season.2.Episode.4.1080p", 1, 3));
+  assert.ok(!found("Pine.Valley.S01E03.Season.2.Episode.4.1080p", 2, 4));
+  assert.ok(found("Pine.Valley.Season.2.Episode.4.1080p", 2, 4));
+});

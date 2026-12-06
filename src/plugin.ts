@@ -179,6 +179,7 @@ const RANGE_EP_RE = /\bs(\d{1,2})[\s._-]*e(\d{1,4})[\s._-]*(?:-|to|e)[\s._-]*e?(
 const RANGE_X_RE = /(?<!\d)(\d{1,2})x(\d{1,4})[\s._-]*(?:-|to)[\s._-]*(\d{1,4})(?!\d)/i;
 const MULTI_EP_RE = /\bs(\d{1,2})[\s._-]*(e\d{1,4}(?:[\s._-]*-?[\s._-]*e\d{1,4})+)(?!\d)/i;
 const SEASON_WORD_EP_RE = /\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})[\s._-]*(?:episode|ep)[\s._-]*(\d{1,4})(?!\d)/i;
+const STD_EP_RE = /s(\d{1,2})[\s._-]*e(\d{1,4})(?!\d)/i;
 const TAIL_RE = /\s+(?=(?:s\d{1,2}(?:e\d{1,4})?|e\d{1,4}|\d{3,4}p)(?:\b|$))/i;
 
 const LANG_GROUPS: Array<[string, string, string[]]> = [
@@ -1337,9 +1338,14 @@ function extractReleaseMarkers(text: string, qualityHint = "", ctx?: YearContext
   }
 
   if (info.season === undefined) {
-    const sw = SEASON_WORD_EP_RE.exec(text);
-    const sm = sw ? null : SEASON_EP_RE.exec(text);
-    if (sw) {
+    // The standard SxxEyy form wins over the spelled-out one when a name has both.
+    const std = STD_EP_RE.exec(text);
+    const sw = std ? null : SEASON_WORD_EP_RE.exec(text);
+    const sm = std || sw ? null : SEASON_EP_RE.exec(text);
+    if (std) {
+      info.season = Number(std[1]);
+      info.episode = Number(std[2]);
+    } else if (sw) {
       info.season = Number(sw[1]);
       info.episode = Number(sw[2]);
     } else if (sm) {
