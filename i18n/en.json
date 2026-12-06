@@ -57,6 +57,7 @@
   "sort_size": "Largest file size first",
   "status_attention": "Needs credentials",
   "status_configured": "Configured",
+  "status_auth_failed": "Easynews rejected the username or password",
   "strict_match_hint": "Require release titles to match the movie or show title closely.",
   "strict_match_label": "Strict title matching",
   "strip_stopwords_hint": "Remove short connector words like the, and, and of from outbound queries.",
