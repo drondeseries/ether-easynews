@@ -175,12 +175,25 @@ function withoutReleaseYears(text: string, ctx?: YearContext): string {
 }
 
 const QUALITY_RE = /(2160|1440|1080|720|480|360)\s*(p|i)?/i;
-const SEASON_EP_RE = /(?:s(\d{1,2})[\s._-]*e(\d{1,4})(?!\d)|(?<!\d)(\d{1,2})x(\d{1,4})(?!\d)|\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})\b|\bep(?:isode)?[\s._-]*(\d{1,4})(?!\d))/i;
-const RANGE_EP_RE = /\bs(\d{1,2})[\s._-]*e(\d{1,4})[\s._-]*(?:-|to|e)[\s._-]*e?(\d{1,4})(?!\d)/i;
-const RANGE_X_RE = /(?<!\d)(\d{1,2})x(\d{1,4})[\s._-]*(?:-|to)[\s._-]*(\d{1,4})(?!\d)/i;
-const MULTI_EP_RE = /\bs(\d{1,2})[\s._-]*(e\d{1,4}(?:[\s._-]*-?[\s._-]*e\d{1,4})+)(?!\d)/i;
-const SEASON_WORD_EP_RE = /\b(?:season|seizoen|saison|staffel|temporada|series)[\s._-]*(\d{1,2})[\s._-]*(?:episode|ep)[\s._-]*(\d{1,4})(?!\d)/i;
-const STD_EP_RE = /s(\d{1,2})[\s._-]*e(\d{1,4})(?!\d)/i;
+// An episode number ends at a token boundary: not followed by a digit or a
+// letter (so 1080p, 720p, 264 of x264 never read as episodes). In the
+// SxxEyy-style forms another marker may follow directly (S01E01E02).
+const EP_END = "(?![a-z\\d])";
+const EP_END_E = "(?:(?![a-z\\d])|(?=e\\d))";
+// A marker starts at a token boundary: not glued to a letter or digit, and an
+// NxM marker is not the tail of a decimal such as the audio tag DD5.1x264.
+const SE_START = "(?<![a-z\\d])";
+const X_START = "(?<![a-z\\d])(?<!\\d\\.)";
+const SEASON_EP_RE = new RegExp(
+  SE_START + "s(\\d{1,2})[\\s._-]*e(\\d{1,4})" + EP_END_E +
+  "|" + X_START + "(\\d{1,2})x(\\d{1,4})" + EP_END +
+  "|\\b(?:season|seizoen|saison|staffel|temporada|series)[\\s._-]*(\\d{1,2})\\b" +
+  "|\\bep(?:isode)?[\\s._-]*(\\d{1,4})" + EP_END, "i");
+const RANGE_EP_RE = new RegExp(SE_START + "s(\\d{1,2})[\\s._-]*e(\\d{1,4})[\\s._-]*(?:-|to|e)[\\s._-]*e?(\\d{1,4})" + EP_END, "i");
+const RANGE_X_RE = new RegExp(X_START + "(\\d{1,2})x(\\d{1,4})[\\s._-]*(?:-|to)[\\s._-]*(\\d{1,4})" + EP_END, "i");
+const MULTI_EP_RE = new RegExp(SE_START + "s(\\d{1,2})[\\s._-]*(e\\d{1,4}(?:[\\s._-]*-?[\\s._-]*e\\d{1,4})+)" + EP_END, "i");
+const SEASON_WORD_EP_RE = new RegExp("\\b(?:season|seizoen|saison|staffel|temporada|series)[\\s._-]*(\\d{1,2})[\\s._-]*(?:episode|ep)[\\s._-]*(\\d{1,4})" + EP_END, "i");
+const STD_EP_RE = new RegExp(SE_START + "s(\\d{1,2})[\\s._-]*e(\\d{1,4})" + EP_END_E, "i");
 const TAIL_RE = /\s+(?=(?:s\d{1,2}(?:e\d{1,4})?|e\d{1,4}|\d{3,4}p)(?:\b|$))/i;
 
 const LANG_GROUPS: Array<[string, string, string[]]> = [
@@ -1058,10 +1071,26 @@ const MAX_SEARCH_CACHE_ENTRIES = 300;
 const OLD_SEARCH_CACHE_PREFIX = "sc" + "5:";
 const OLD_CACHE_DELETES_PER_CALL = 50;
 
+// Remembered in the KV once a pass finds none, so later writes skip the list.
+const OLD_CACHE_DONE_KEY = "meta:oldcache-done";
+
 function dropOldSearchCache(): void {
+  try {
+    if (ether.kv.get(OLD_CACHE_DONE_KEY)) return;
+  } catch {
+    // Non-fatal: look anyway.
+  }
   try {
     const old = ether.kv.list(OLD_SEARCH_CACHE_PREFIX);
     if (!Array.isArray(old)) return;
+    if (old.length === 0) {
+      try {
+        ether.kv.put(OLD_CACHE_DONE_KEY, "1");
+      } catch {
+        // Ignore: the next write looks again.
+      }
+      return;
+    }
     for (const k of old.slice(0, OLD_CACHE_DELETES_PER_CALL)) {
       try {
         ether.kv.delete(k);
@@ -1453,7 +1482,7 @@ function matchesTitle(title: string, query: string, strict: boolean, yearCtx?: Y
   const sTitle = sanitizeTitle(title);
   // Match complete episode markers before the season-only fallback, so S01E01
   // is never treated as a bare S01 marker when extracting the series title.
-  const sePat = /\bs\d+\s*e\s*\d+(?:\s*e\s*\d+)*\b|\b\d{1,2}\s*x\s*\d{1,4}\b|\bseason\s*\d+|\bep(?:isode)?\s*\d+|\bs\d+\b/i;
+  const sePat = /\bs\d+\s*e\s*\d+(?:\s*e\s*\d+)*\b|(?<!\d\.)\b\d{1,2}\s*x\s*\d{1,4}\b|\bseason\s*\d+|\bep(?:isode)?\s*\d+|\bs\d+\b/i;
   const mainQuery = sQuery.split(sePat)[0].trim();
 
   if (strict) {

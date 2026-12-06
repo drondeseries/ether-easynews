@@ -184,3 +184,17 @@ test("stream links: a save that fails once succeeds after pruning only the oldes
     restore();
   }
 });
+
+test("stream links: after an upgrade a failed save never drops more than 10 % of old-format batches", () => {
+  n = 0;
+  const target = { downURL: "x", dlFarm: "f", dlPort: "1", sid: "s", hash: "h", itemId: "i", fn: "f", ext: ".mkv", sig: "g" };
+  for (let i = 0; i < 30; i++) fake.kv.set("b:old" + String(i).padStart(2, "0"), JSON.stringify({ "0": target }));
+  const restore = failPut(1);
+  try {
+    const res = plugin.handle(movieRequest(uniqueTitle(n++)));
+    assert.equal(res.status, 200);
+    assert.equal(batchKeys().length, 30 - 3 + 1, "only ceil(30 / 10) = 3 are dropped, plus the new one");
+  } finally {
+    restore();
+  }
+});

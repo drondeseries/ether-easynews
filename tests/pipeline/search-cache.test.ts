@@ -59,3 +59,23 @@ test("search cache: orphaned entries of the old prefix are removed, a bounded nu
   assert.equal(left(), 0);
   assert.equal(cacheKeys().length, 5);
 });
+
+test("search cache: once a pass finds no old entries, later writes stop listing the old prefix", () => {
+  const OLD = "sc" + "5:";
+  search(0);
+  search(1);
+  const kv = (globalThis as any).ether.kv;
+  const orig = kv.list;
+  let oldLists = 0;
+  kv.list = (p: string) => {
+    if (p === OLD) oldLists++;
+    return orig(p);
+  };
+  try {
+    search(2);
+    search(3);
+  } finally {
+    kv.list = orig;
+  }
+  assert.equal(oldLists, 0);
+});
