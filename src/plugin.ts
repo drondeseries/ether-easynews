@@ -2120,6 +2120,110 @@ function handleOpen(req: Request) {
   };
 }
 
+// ── Category search (/ether/search) ──────────────────────────────────────────
+
+// The adult category and its subcategories (6000-6999).
+const ADULT_CATEGORY = 6000;
+const CATEGORY_SEARCH_MIN_BYTES = 200 * 1024 * 1024;
+const CATEGORY_SEARCH_MIN_DURATION_SEC = 10 * 60;
+const CATEGORY_SEARCH_MAX_STREAMS = 20;
+
+function wantsAdultCategory(raw: string): boolean {
+  return raw
+    .split(",")
+    .map((c) => Number(c.trim()))
+    .some((n) => Number.isInteger(n) && n >= ADULT_CATEGORY && n < ADULT_CATEGORY + 1000);
+}
+
+// Answers a product-code search in the adult category with the video files Easynews
+// finds for the text as typed. No title matching: the caller does that.
+function handleSearch(req: Request) {
+  const query = q(req, "query").trim();
+  if (!query || !wantsAdultCategory(q(req, "category"))) return { status: 200, body: { streams: [] } };
+
+  const settings = readSettings();
+  const password = readPassword();
+  if (!settings.username || !password) return { status: 200, body: { streams: [] } };
+
+  const auth = authHeader(settings.username, password);
+  let payloads: SearchPayload[];
+  try {
+    payloads = fetchEasynewsQueries([query], settings, auth, 100, callBudgetTimeoutMs(8000)).map((f) => f.payload);
+  } catch (e: unknown) {
+    const err = e as { status?: number; code?: string; message?: string; retryAfterSeconds?: number };
+    if (isTimeoutFault(err)) {
+      return { status: 504, body: { error: { code: "upstream_unavailable", message: "Easynews did not answer in time; try again." } } };
+    }
+    if (err && err.code) {
+      return {
+        status: err.status || 502,
+        body: {
+          error: {
+            code: err.code,
+            message: cleanErrorMessage(err.message, "Easynews search failed."),
+            ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
+          },
+        },
+      };
+    }
+    return { status: 502, body: { error: { code: "upstream_unavailable", message: "Easynews search failed." } } };
+  }
+
+  const seen = new Set<string>();
+  const kept: MappedCandidate[] = [];
+  for (const payload of payloads) {
+    for (const row of payload.rows) {
+      const ext = row.ext.startsWith(".") ? row.ext : "." + row.ext;
+      if (!VIDEO_EXTS.has(ext.toLowerCase())) continue;
+      if (row.virus || row.passwd) continue;
+      if (row.ftype && row.ftype !== "VIDEO") continue;
+      if (row.size < CATEGORY_SEARCH_MIN_BYTES) continue;
+      const durSec = parseDurationSeconds(row.durRaw);
+      if (durSec !== undefined && durSec < CATEGORY_SEARCH_MIN_DURATION_SEC) continue;
+      if (seen.has(row.hash)) continue;
+      seen.add(row.hash);
+      kept.push({
+        hash: row.hash,
+        itemId: row.itemId,
+        title: row.fn + ext,
+        size: row.size,
+        durationSec: durSec,
+        postedEpoch: coerceEpoch(row.posted),
+        quality: "",
+        languages: [],
+        subtitles: [],
+        vcodec: row.vcodec,
+        bitrate: "",
+        downURL: payload.downURL,
+        dlFarm: payload.dlFarm,
+        dlPort: payload.dlPort,
+        sid: payload.sid,
+        fn: row.fn,
+        ext,
+        sig: row.sig,
+      });
+    }
+  }
+  kept.sort((a, b) => b.size - a.size);
+  const top = kept.slice(0, CATEGORY_SEARCH_MAX_STREAMS);
+  if (top.length === 0) return { status: 200, body: { streams: [] } };
+
+  // Same link store as the title searches: /ether/open/{batch}_{index} opens these unchanged.
+  const batchKey = newBatchKey(query);
+  if (!storeBatchTargets(batchKey, top)) {
+    return {
+      status: 503,
+      body: { error: { code: "upstream_unavailable", message: "Could not save stream links; try again.", retryAfterSeconds: 5 } },
+    };
+  }
+  const streams = top.map((c, idx) => ({
+    name: "Easynews",
+    title: [formatBytes(c.size), c.title].filter(Boolean).join(" · "),
+    ether: { id: `${batchKey}_${idx}`, lazy: true, releaseName: c.title, size: c.size },
+  }));
+  return { status: 200, body: { streams } };
+}
+
 function handleStream(req: Request) {
   const parsed = parseStreamRequest(req);
   if (!parsed) return { status: 200, body: { streams: [] } };
@@ -2510,6 +2614,7 @@ export function handle(req: Request) {
   if (req.path === "/ether/health") return handleHealth();
   if (req.path === "/ether/test") return handleTest();
   if (req.path === "/ether/action/testSearch") return handleTestSearch(req);
+  if (req.path === "/ether/search") return handleSearch(req);
   if (req.path.startsWith("/ether/open/")) return handleOpen(req);
   if (req.path.startsWith("/stream/")) return handleStream(req);
   if (req.path === "/ether/view/overview") return handleOverview();
