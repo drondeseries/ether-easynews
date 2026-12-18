@@ -370,8 +370,17 @@ function parseDurationMs(raw: unknown, fallbackMs: number): number {
 // reuses instances across calls.
 let callStartedAt = Date.now();
 
-// Milliseconds left in the current call's deadline, less a 1.5 s margin for
-// filtering and answering. ether.runtime.limits().deadline is the whole call's
+// Time kept back from the call's deadline for filtering and answering: 1.5 s on
+// a long deadline, less on a short one. Ether gives a plugin's /stream/ route
+// 3 s unless the manifest says "stremio": true; a 1.5 s margin left the search
+// only 1.5 s there, and Easynews often needs 1.5 to 2.5 s. Filtering and
+// answering take about 0.1 s.
+function callMarginMs(deadlineMs: number): number {
+  return Math.max(400, Math.min(1500, Math.round(deadlineMs * 0.15)));
+}
+
+// Milliseconds left in the current call's deadline, less the margin above.
+// ether.runtime.limits().deadline is the whole call's
 // budget, not the time left, so the time already spent is subtracted here.
 // When Ether's deadline passes, a host call still running fails with
 // "host call timed out" and the search's results are lost.
@@ -382,7 +391,7 @@ function callBudgetLeftMs(): number {
   } catch {
     // Keep the default.
   }
-  return dl - 1500 - (Date.now() - callStartedAt);
+  return dl - callMarginMs(dl) - (Date.now() - callStartedAt);
 }
 
 function callBudgetTimeoutMs(capMs: number): number {
@@ -1002,6 +1011,14 @@ type FetchManyEntry = {
   response?: { status: number; body?: string };
 };
 
+// A failed fan-out entry's error as { code, message }: the host gives a string
+// or an object.
+function fanoutError(entry: FetchManyEntry | undefined): { code?: string; message?: string } {
+  const e = entry?.error;
+  if (e && typeof e === "object") return e as { code?: string; message?: string };
+  return { message: typeof e === "string" ? e : "" };
+}
+
 function fanoutResponse(entry: FetchManyEntry | undefined): { status: number; body?: string } | null {
   if (!entry || entry.error) return null;
   if (entry.response && typeof entry.response.status === "number") return entry.response;
@@ -1108,10 +1125,12 @@ function fetchEasynewsQueries(
     let authErr = false;
     let rateLimited = false;
     let failed = false;
+    let timedOut = false;
     for (let i = 0; i < batch.length; i++) {
       const resp = fanoutResponse(batch[i]);
       if (!resp) {
         failed = true;
+        if (isTimeoutFault(fanoutError(batch[i]))) timedOut = true;
         continue;
       }
       if (resp.status === 401 || resp.status === 403) {
@@ -1141,6 +1160,8 @@ function fetchEasynewsQueries(
       if (rateLimited) throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
       // Match the single-request path: when every request failed, report the
       // outage instead of an empty result.
+      // A timeout is reported as one (504), like the single-request path.
+      if (timedOut) throw { code: "timeout", message: "host call timed out" };
       if (failed) throw { status: 502, code: "upstream_unavailable", message: "Easynews search failed." };
     }
   }
