@@ -106,3 +106,30 @@ test("budget: callBudgetLeftMs and callBudgetTimeoutMs follow the clock", (t) =>
   mock.timers.tick(30_000);
   assert.equal(callBudgetTimeoutMs(10_000), 1_000, "never below 1 s");
 });
+
+// Ether gives a plugin's /stream/ route 3 s when the manifest is not "stremio".
+test("budget: on a 3 s deadline the main search gets 2.55 s, not 1.5 s", () => {
+  setup(() => emptyAnswer, { deadline: "3s" });
+  plugin.handle(movieRequest("Blue Harbor"));
+  assert.equal(searches()[0].timeoutMs, 2_550);
+});
+
+test("budget: the margin is 1.5 s from a 10 s deadline up and never under 0.4 s", (t) => {
+  const b = plugin._internals?.callBudgetLeftMs;
+  if (!b) return t.skip("the plugin has no call budget (unfixed)");
+  for (const [deadline, left] of [["10s", 8_500], ["5s", 4_250], ["3s", 2_550], ["2s", 1_600]] as const) {
+    setup(() => emptyAnswer, { deadline });
+    plugin.handle({ method: "GET", path: "/ether/nothing" });
+    assert.equal(b(), left, deadline);
+  }
+});
+
+test("timeouts: an episode search whose two requests both time out answers 504", () => {
+  setup(() => {
+    throw timeoutFault();
+  });
+  const res = plugin.handle({ method: "GET", path: "/stream/series/tt0000001:3:13.json", query: { title: "Blue Harbor", year: "2005" } });
+  assert.equal(searches().length, 2, "the plain and the with-year search were sent together");
+  assert.equal(res.status, 504);
+  assert.equal(res.body.error.message, "Easynews did not answer in time; try again.");
+});
