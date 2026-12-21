@@ -370,8 +370,17 @@ function parseDurationMs(raw: unknown, fallbackMs: number): number {
 // reuses instances across calls.
 let callStartedAt = Date.now();
 
-// Milliseconds left in the current call's deadline, less a 1.5 s margin for
-// filtering and answering. ether.runtime.limits().deadline is the whole call's
+// Time kept back from the call's deadline for filtering and answering: 1.5 s on
+// a long deadline, less on a short one. Ether gives a plugin's /stream/ route
+// 3 s unless the manifest says "stremio": true; a 1.5 s margin left the search
+// only 1.5 s there, and Easynews often needs 1.5 to 2.5 s. Filtering and
+// answering take about 0.1 s.
+function callMarginMs(deadlineMs: number): number {
+  return Math.max(400, Math.min(1500, Math.round(deadlineMs * 0.15)));
+}
+
+// Milliseconds left in the current call's deadline, less the margin above.
+// ether.runtime.limits().deadline is the whole call's
 // budget, not the time left, so the time already spent is subtracted here.
 // When Ether's deadline passes, a host call still running fails with
 // "host call timed out" and the search's results are lost.
@@ -382,7 +391,25 @@ function callBudgetLeftMs(): number {
   } catch {
     // Keep the default.
   }
-  return dl - 1500 - (Date.now() - callStartedAt);
+  return dl - callMarginMs(dl) - (Date.now() - callStartedAt);
+}
+
+// KV writes are database writes on the server. When its database is busy
+// each one can wait seconds for its turn, and a few of them in one call ran
+// past Ether's deadline (the whole lookup was lost). Writes that only save
+// work later (search cache, title cache, pruning) are skipped once less than
+// this much of the call's budget is left (less on a short deadline, so the
+// cache still works there). Stream links are always written.
+const OPTIONAL_WRITE_MIN_BUDGET_MS = 4000;
+
+function timeForOptionalWrites(): boolean {
+  let dl = 15000;
+  try {
+    dl = parseDurationMs(ether.runtime.limits()?.deadline, 15000);
+  } catch {
+    // Keep the default.
+  }
+  return callBudgetLeftMs() >= Math.min(OPTIONAL_WRITE_MIN_BUDGET_MS, dl * 0.4);
 }
 
 function callBudgetTimeoutMs(capMs: number): number {
@@ -599,7 +626,7 @@ function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): 
           const year = yMatch ? Number(yMatch[1]) : undefined;
           const country = typeof meta?.country === "string" ? meta.country : undefined;
           try {
-            ether.kv.put(cacheKey, JSON.stringify({ title: name, year, country, ts: Date.now() }));
+            if (timeForOptionalWrites()) ether.kv.put(cacheKey, JSON.stringify({ title: name, year, country, ts: Date.now() }));
           } catch {
             // Non-fatal.
           }
@@ -619,6 +646,7 @@ function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): 
 }
 
 function writeImdbMiss(imdbId: string, ttlMs: number): void {
+  if (!timeForOptionalWrites()) return;
   try {
     const keys = ether.kv.list("imdbmiss:");
     if (Array.isArray(keys) && keys.length >= MAX_IMDB_MISS_ENTRIES) {
@@ -940,6 +968,7 @@ function dropOldSearchCache(): void {
       return;
     }
     for (const k of old.slice(0, OLD_CACHE_DELETES_PER_CALL)) {
+      if (!timeForOptionalWrites()) break;
       try {
         ether.kv.delete(k);
       } catch {
@@ -951,25 +980,36 @@ function dropOldSearchCache(): void {
   }
 }
 
-function pruneSearchCache(keep: string): void {
+// How far below the cap a prune cuts, so a write needs a delete only about
+// once every this many writes.
+const SEARCH_CACHE_PRUNE_SLACK = 30;
+
+// Returns whether there is room for one more entry.
+function pruneSearchCache(keep: string): boolean {
   dropOldSearchCache();
   try {
     const keys = ether.kv.list("sc6:");
-    if (!Array.isArray(keys) || keys.length < MAX_SEARCH_CACHE_ENTRIES) return;
+    if (!Array.isArray(keys)) return false;
+    let count = keys.length;
+    if (count < MAX_SEARCH_CACHE_ENTRIES) return true;
     // Keys are hashes of the query, so their order says nothing about age.
     // Entries live only minutes, so dropping random ones costs at most a
-    // repeat search.
-    for (let n = keys.length - MAX_SEARCH_CACHE_ENTRIES + 1; n > 0 && keys.length > 0; n--) {
+    // repeat search. Cut well below the cap so the next writes need no
+    // delete; stop when the call runs short of time.
+    while (count > MAX_SEARCH_CACHE_ENTRIES - SEARCH_CACHE_PRUNE_SLACK && keys.length > 0) {
+      if (!timeForOptionalWrites()) break;
       const k = keys.splice(Math.floor(Math.random() * keys.length), 1)[0];
       if (k === keep) continue;
       try {
         ether.kv.delete(k);
+        count--;
       } catch {
         // Ignore.
       }
     }
+    return count < MAX_SEARCH_CACHE_ENTRIES;
   } catch {
-    // Non-fatal.
+    return false;
   }
 }
 
@@ -977,7 +1017,9 @@ function writeCachedSearch(key: string, payload: SearchPayload): void {
   // Store all rows or none: a cut copy would make a repeat press see fewer
   // rows than the first one. 250 is the largest page size requested.
   if (payload.rows.length > 250) return;
-  pruneSearchCache(key);
+  // The cache only saves a repeat search; never risk the call's deadline on it.
+  if (!timeForOptionalWrites()) return;
+  if (!pruneSearchCache(key)) return;
   try {
     const slim: SearchPayload = {
       downURL: payload.downURL,
@@ -1001,6 +1043,14 @@ type FetchManyEntry = {
   body?: string;
   response?: { status: number; body?: string };
 };
+
+// A failed fan-out entry's error as { code, message }: the host gives a string
+// or an object.
+function fanoutError(entry: FetchManyEntry | undefined): { code?: string; message?: string } {
+  const e = entry?.error;
+  if (e && typeof e === "object") return e as { code?: string; message?: string };
+  return { message: typeof e === "string" ? e : "" };
+}
 
 function fanoutResponse(entry: FetchManyEntry | undefined): { status: number; body?: string } | null {
   if (!entry || entry.error) return null;
@@ -1108,10 +1158,12 @@ function fetchEasynewsQueries(
     let authErr = false;
     let rateLimited = false;
     let failed = false;
+    let timedOut = false;
     for (let i = 0; i < batch.length; i++) {
       const resp = fanoutResponse(batch[i]);
       if (!resp) {
         failed = true;
+        if (isTimeoutFault(fanoutError(batch[i]))) timedOut = true;
         continue;
       }
       if (resp.status === 401 || resp.status === 403) {
@@ -1141,6 +1193,8 @@ function fetchEasynewsQueries(
       if (rateLimited) throw { status: 429, code: "rate_limited", message: "Easynews is rate limiting search requests.", retryAfterSeconds: 30 };
       // Match the single-request path: when every request failed, report the
       // outage instead of an empty result.
+      // A timeout is reported as one (504), like the single-request path.
+      if (timedOut) throw { code: "timeout", message: "host call timed out" };
       if (failed) throw { status: 502, code: "upstream_unavailable", message: "Easynews search failed." };
     }
   }
@@ -1751,7 +1805,9 @@ function storeBatchTargets(batchKey: string, items: MappedCandidate[]): boolean 
   const value = JSON.stringify({ v: 2, ts: Date.now(), items: map });
   try {
     const keys = ether.kv.list("b:");
-    if (Array.isArray(keys) && keys.length >= MAX_BATCH_ENTRIES) {
+    // A late call skips the eviction: the save itself must happen, and the
+    // next call on time evicts the extra entries.
+    if (Array.isArray(keys) && keys.length >= MAX_BATCH_ENTRIES && timeForOptionalWrites()) {
       for (const k of keys.slice(0, keys.length - MAX_BATCH_ENTRIES + 1)) {
         if (k !== "b:" + batchKey) {
           try {
@@ -2141,6 +2197,110 @@ function handleOpen(req: Request) {
       },
     },
   };
+}
+
+// ── Category search (/ether/search) ──────────────────────────────────────────
+
+// The adult category and its subcategories (6000-6999).
+const ADULT_CATEGORY = 6000;
+const CATEGORY_SEARCH_MIN_BYTES = 200 * 1024 * 1024;
+const CATEGORY_SEARCH_MIN_DURATION_SEC = 10 * 60;
+const CATEGORY_SEARCH_MAX_STREAMS = 20;
+
+function wantsAdultCategory(raw: string): boolean {
+  return raw
+    .split(",")
+    .map((c) => Number(c.trim()))
+    .some((n) => Number.isInteger(n) && n >= ADULT_CATEGORY && n < ADULT_CATEGORY + 1000);
+}
+
+// Answers a product-code search in the adult category with the video files Easynews
+// finds for the text as typed. No title matching: the caller does that.
+function handleSearch(req: Request) {
+  const query = q(req, "query").trim();
+  if (!query || !wantsAdultCategory(q(req, "category"))) return { status: 200, body: { streams: [] } };
+
+  const settings = readSettings();
+  const password = readPassword();
+  if (!settings.username || !password) return { status: 200, body: { streams: [] } };
+
+  const auth = authHeader(settings.username, password);
+  let payloads: SearchPayload[];
+  try {
+    payloads = fetchEasynewsQueries([query], settings, auth, 100, callBudgetTimeoutMs(8000)).map((f) => f.payload);
+  } catch (e: unknown) {
+    const err = e as { status?: number; code?: string; message?: string; retryAfterSeconds?: number };
+    if (isTimeoutFault(err)) {
+      return { status: 504, body: { error: { code: "upstream_unavailable", message: "Easynews did not answer in time; try again." } } };
+    }
+    if (err && err.code) {
+      return {
+        status: err.status || 502,
+        body: {
+          error: {
+            code: err.code,
+            message: cleanErrorMessage(err.message, "Easynews search failed."),
+            ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
+          },
+        },
+      };
+    }
+    return { status: 502, body: { error: { code: "upstream_unavailable", message: "Easynews search failed." } } };
+  }
+
+  const seen = new Set<string>();
+  const kept: MappedCandidate[] = [];
+  for (const payload of payloads) {
+    for (const row of payload.rows) {
+      const ext = row.ext.startsWith(".") ? row.ext : "." + row.ext;
+      if (!VIDEO_EXTS.has(ext.toLowerCase())) continue;
+      if (row.virus || row.passwd) continue;
+      if (row.ftype && row.ftype !== "VIDEO") continue;
+      if (row.size < CATEGORY_SEARCH_MIN_BYTES) continue;
+      const durSec = parseDurationSeconds(row.durRaw);
+      if (durSec !== undefined && durSec < CATEGORY_SEARCH_MIN_DURATION_SEC) continue;
+      if (seen.has(row.hash)) continue;
+      seen.add(row.hash);
+      kept.push({
+        hash: row.hash,
+        itemId: row.itemId,
+        title: row.fn + ext,
+        size: row.size,
+        durationSec: durSec,
+        postedEpoch: coerceEpoch(row.posted),
+        quality: "",
+        languages: [],
+        subtitles: [],
+        vcodec: row.vcodec,
+        bitrate: "",
+        downURL: payload.downURL,
+        dlFarm: payload.dlFarm,
+        dlPort: payload.dlPort,
+        sid: payload.sid,
+        fn: row.fn,
+        ext,
+        sig: row.sig,
+      });
+    }
+  }
+  kept.sort((a, b) => b.size - a.size);
+  const top = kept.slice(0, CATEGORY_SEARCH_MAX_STREAMS);
+  if (top.length === 0) return { status: 200, body: { streams: [] } };
+
+  // Same link store as the title searches: /ether/open/{batch}_{index} opens these unchanged.
+  const batchKey = newBatchKey(query);
+  if (!storeBatchTargets(batchKey, top)) {
+    return {
+      status: 503,
+      body: { error: { code: "upstream_unavailable", message: "Could not save stream links; try again.", retryAfterSeconds: 5 } },
+    };
+  }
+  const streams = top.map((c, idx) => ({
+    name: "Easynews",
+    title: [formatBytes(c.size), c.title].filter(Boolean).join(" · "),
+    ether: { id: `${batchKey}_${idx}`, lazy: true, releaseName: c.title, size: c.size },
+  }));
+  return { status: 200, body: { streams } };
 }
 
 function streamQuerySuffix(parsed: ParsedRequest): string {
@@ -2571,6 +2731,7 @@ export function handle(req: Request) {
   if (req.path === "/ether/health") return handleHealth();
   if (req.path === "/ether/test") return handleTest();
   if (req.path === "/ether/action/testSearch") return handleTestSearch(req);
+  if (req.path === "/ether/search") return handleSearch(req);
   if (req.path.startsWith("/ether/open/")) return handleOpen(req);
   if (req.path.startsWith("/stream/")) return handleStream(req);
   if (req.path === "/ether/view/overview") return handleOverview();
