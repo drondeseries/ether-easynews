@@ -385,6 +385,24 @@ function callBudgetLeftMs(): number {
   return dl - 1500 - (Date.now() - callStartedAt);
 }
 
+// KV writes are database writes on the server. When its database is busy
+// each one can wait seconds for its turn, and a few of them in one call ran
+// past Ether's deadline (the whole lookup was lost). Writes that only save
+// work later (search cache, title cache, pruning) are skipped once less than
+// this much of the call's budget is left (less on a short deadline, so the
+// cache still works there). Stream links are always written.
+const OPTIONAL_WRITE_MIN_BUDGET_MS = 4000;
+
+function timeForOptionalWrites(): boolean {
+  let dl = 15000;
+  try {
+    dl = parseDurationMs(ether.runtime.limits()?.deadline, 15000);
+  } catch {
+    // Keep the default.
+  }
+  return callBudgetLeftMs() >= Math.min(OPTIONAL_WRITE_MIN_BUDGET_MS, dl * 0.4);
+}
+
 function callBudgetTimeoutMs(capMs: number): number {
   return Math.max(1000, Math.min(capMs, callBudgetLeftMs()));
 }
@@ -599,7 +617,7 @@ function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): 
           const year = yMatch ? Number(yMatch[1]) : undefined;
           const country = typeof meta?.country === "string" ? meta.country : undefined;
           try {
-            ether.kv.put(cacheKey, JSON.stringify({ title: name, year, country, ts: Date.now() }));
+            if (timeForOptionalWrites()) ether.kv.put(cacheKey, JSON.stringify({ title: name, year, country, ts: Date.now() }));
           } catch {
             // Non-fatal.
           }
@@ -619,6 +637,7 @@ function resolveImdbViaCinemeta(mediaType: "movie" | "series", imdbId: string): 
 }
 
 function writeImdbMiss(imdbId: string, ttlMs: number): void {
+  if (!timeForOptionalWrites()) return;
   try {
     const keys = ether.kv.list("imdbmiss:");
     if (Array.isArray(keys) && keys.length >= MAX_IMDB_MISS_ENTRIES) {
@@ -940,6 +959,7 @@ function dropOldSearchCache(): void {
       return;
     }
     for (const k of old.slice(0, OLD_CACHE_DELETES_PER_CALL)) {
+      if (!timeForOptionalWrites()) break;
       try {
         ether.kv.delete(k);
       } catch {
@@ -951,25 +971,36 @@ function dropOldSearchCache(): void {
   }
 }
 
-function pruneSearchCache(keep: string): void {
+// How far below the cap a prune cuts, so a write needs a delete only about
+// once every this many writes.
+const SEARCH_CACHE_PRUNE_SLACK = 30;
+
+// Returns whether there is room for one more entry.
+function pruneSearchCache(keep: string): boolean {
   dropOldSearchCache();
   try {
     const keys = ether.kv.list("sc6:");
-    if (!Array.isArray(keys) || keys.length < MAX_SEARCH_CACHE_ENTRIES) return;
+    if (!Array.isArray(keys)) return false;
+    let count = keys.length;
+    if (count < MAX_SEARCH_CACHE_ENTRIES) return true;
     // Keys are hashes of the query, so their order says nothing about age.
     // Entries live only minutes, so dropping random ones costs at most a
-    // repeat search.
-    for (let n = keys.length - MAX_SEARCH_CACHE_ENTRIES + 1; n > 0 && keys.length > 0; n--) {
+    // repeat search. Cut well below the cap so the next writes need no
+    // delete; stop when the call runs short of time.
+    while (count > MAX_SEARCH_CACHE_ENTRIES - SEARCH_CACHE_PRUNE_SLACK && keys.length > 0) {
+      if (!timeForOptionalWrites()) break;
       const k = keys.splice(Math.floor(Math.random() * keys.length), 1)[0];
       if (k === keep) continue;
       try {
         ether.kv.delete(k);
+        count--;
       } catch {
         // Ignore.
       }
     }
+    return count < MAX_SEARCH_CACHE_ENTRIES;
   } catch {
-    // Non-fatal.
+    return false;
   }
 }
 
@@ -977,7 +1008,9 @@ function writeCachedSearch(key: string, payload: SearchPayload): void {
   // Store all rows or none: a cut copy would make a repeat press see fewer
   // rows than the first one. 250 is the largest page size requested.
   if (payload.rows.length > 250) return;
-  pruneSearchCache(key);
+  // The cache only saves a repeat search; never risk the call's deadline on it.
+  if (!timeForOptionalWrites()) return;
+  if (!pruneSearchCache(key)) return;
   try {
     const slim: SearchPayload = {
       downURL: payload.downURL,
@@ -1728,7 +1761,9 @@ function storeBatchTargets(batchKey: string, items: MappedCandidate[]): boolean 
   const value = JSON.stringify({ v: 2, ts: Date.now(), items: map });
   try {
     const keys = ether.kv.list("b:");
-    if (Array.isArray(keys) && keys.length >= MAX_BATCH_ENTRIES) {
+    // A late call skips the eviction: the save itself must happen, and the
+    // next call on time evicts the extra entries.
+    if (Array.isArray(keys) && keys.length >= MAX_BATCH_ENTRIES && timeForOptionalWrites()) {
       for (const k of keys.slice(0, keys.length - MAX_BATCH_ENTRIES + 1)) {
         if (k !== "b:" + batchKey) {
           try {
